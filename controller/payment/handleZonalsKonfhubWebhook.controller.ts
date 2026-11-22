@@ -25,6 +25,8 @@ function parseKeywords(raw: string): string[] {
 // College keyword configs from env
 const RGIPT_SINGLE_KEYWORDS = parseKeywords(env.KONFHUB_ZONALS_RGIPT_SINGLE_KEYWORDS);
 const RGIPT_MULTI_KEYWORDS = parseKeywords(env.KONFHUB_ZONALS_RGIPT_MULTI_KEYWORDS);
+const OGI_SINGLE_KEYWORDS = parseKeywords(env.KONFHUB_ZONALS_OGI_SINGLE_KEYWORDS);
+const OGI_MULTI_KEYWORDS = parseKeywords(env.KONFHUB_ZONALS_OGI_MULTI_KEYWORDS);
 
 /**
  * Attendee data extracted from KonfHub webhook
@@ -57,6 +59,14 @@ function mapTicketToZonalDetails(ticketName: string): { college: string; passTyp
   }
   if (RGIPT_SINGLE_KEYWORDS.some((kw) => ticketLower.includes(kw))) {
     return { college: "rgipt", passType: "SINGLE_EVENT" };
+  }
+
+  // OGI
+  if (OGI_MULTI_KEYWORDS.some((kw) => ticketLower.includes(kw))) {
+    return { college: "ogi", passType: "MULTI_EVENT" };
+  }
+  if (OGI_SINGLE_KEYWORDS.some((kw) => ticketLower.includes(kw))) {
+    return { college: "ogi", passType: "SINGLE_EVENT" };
   }
 
   return null;

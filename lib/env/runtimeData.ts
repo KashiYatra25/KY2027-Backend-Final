@@ -129,6 +129,13 @@ function createRuntimeEnvironment(
       KONFHUB_ZONALS_RGIPT_MULTI_KEYWORDS: z
         .string()
         .default("rgipt multi,rgipt all"),
+
+      // OGI Zonals
+      KONFHUB_ZONALS_OGI_SINGLE_KEYWORDS: z.string().default("ogi single,oriental single"),
+      KONFHUB_ZONALS_OGI_MULTI_KEYWORDS: z
+        .string()
+        .default("ogi multi,oriental multi,ogi all,oriental all"),
+
       KONFHUB_TICKET_TIER_MAP: z.string(),
 
       // Add more colleges as needed:
