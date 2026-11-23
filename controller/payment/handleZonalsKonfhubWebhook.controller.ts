@@ -178,7 +178,7 @@ async function handleRegistration(
             : { $cond: [{ $in: ["$eventLimit", [0, null]] }, 1, "$eventLimit"] }
         }},
       ],
-      { upsert: true, new: true }
+      { upsert: true, new: true, updatePipeline: true }
     );
 
     // Check if pass was actually added (idempotency check)
@@ -272,6 +272,7 @@ async function handleRegistration(
     { 
       upsert: true, 
       new: true,
+      updatePipeline: true,
     }
   );
 
