@@ -19,7 +19,7 @@ const ZONAL_COLLEGES = [
     state: "Uttar Pradesh",
     venue: "TBD",
     date: "2027-01-15",
-    status: "registration-open",
+    status: "completed",
     passes: [
       {
         type: "SINGLE_EVENT",
@@ -57,13 +57,12 @@ const ZONAL_COLLEGES = [
     city: "Bhopal",
     state: "Madhya Pradesh",
     venue: "TBD",
-    // date: "2026-12-02",
-    date: "Coming Soon",
+    date: "2026-12-16",
     status: "registration-open",
     passes: [
       {
         type: "SINGLE_EVENT",
-        price: 199,
+        price: 299,
         description: "Register for any 1 event of your choice",
       },
       {
@@ -74,6 +73,7 @@ const ZONAL_COLLEGES = [
     ],
     events: [
       { slug: "solo-dance", name: "Solo Dance", category: "DANCE" },
+      { slug: "paper-costume-design", name: "Paper Costume Design", category: "ART" },
       { slug: "solo-music", name: "Solo Music", category: "MUSIC" },
       { slug: "solo-instrumental", name: "Solo Instrumental", category: "MUSIC" },
       { slug: "mono-act", name: "Mono Act", category: "THEATRE" },
@@ -87,8 +87,9 @@ const ZONAL_COLLEGES = [
       { slug: "nukkad-natak", name: "Nukkad Natak", category: "THEATRE" },
     ],
     prizeDistribution: {
-      first: "40%",
-      second: "30%",
+      first: "100% fee waiver (main KY)",
+      second: "50% fee waiver (main KY)",
+      participation: "10% off + certificate + musical eve",
     },
   },
 ];
