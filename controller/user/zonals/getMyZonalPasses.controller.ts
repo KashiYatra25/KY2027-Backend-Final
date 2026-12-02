@@ -19,19 +19,29 @@ export const getMyZonalPasses = catchAsync(
       .select("-userSnapshot -__v")
       .lean();
 
-    const result = docs.map((doc) => ({
-      collegeSlug: doc.collegeSlug,
-      passes: doc.passes.map((p) => ({
-        passType: p.passType,
-        amount: p.amount,
-        paymentStatus: p.paymentStatus,
-        ticketUrl: p.ticketUrl ?? undefined,
-        invoiceUrl: p.invoiceUrl ?? undefined,
-        purchasedAt: p.purchasedAt,
-      })),
-      eventLimit: doc.eventLimit, // -1 = unlimited
-      registeredEvents: doc.registeredEvents,
-    }));
+    const result = docs.map((doc) => {
+      // Derive effective event limit from completed passes when the stored
+      // value is missing/zero (legacy docs created before the webhook set it).
+      let eventLimit = doc.eventLimit;
+      if (!eventLimit) {
+        const completed = doc.passes.filter((p) => p.paymentStatus === "completed");
+        if (completed.some((p) => p.passType === "MULTI_EVENT")) eventLimit = -1;
+        else if (completed.some((p) => p.passType === "SINGLE_EVENT")) eventLimit = 1;
+      }
+      return {
+        collegeSlug: doc.collegeSlug,
+        passes: doc.passes.map((p) => ({
+          passType: p.passType,
+          amount: p.amount,
+          paymentStatus: p.paymentStatus,
+          ticketUrl: p.ticketUrl ?? undefined,
+          invoiceUrl: p.invoiceUrl ?? undefined,
+          purchasedAt: p.purchasedAt,
+        })),
+        eventLimit, // -1 = unlimited
+        registeredEvents: doc.registeredEvents,
+      };
+    });
 
     new OkResponseStrategy().handleResponse(res, {
       info: "Zonal passes fetched successfully",
