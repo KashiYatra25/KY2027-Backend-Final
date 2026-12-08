@@ -294,6 +294,7 @@ async function handleRegistration(
     purchaseId: String(purchase._id),
     kyId: user.kyId ?? "",
     email: user.email,
+    phone: user.phone || attendee.phone || "",
     passType,
     amountPaid: attendee.amountPaid,
     source: "konfhub",

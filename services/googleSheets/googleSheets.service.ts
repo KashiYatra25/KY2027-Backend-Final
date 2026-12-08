@@ -44,6 +44,7 @@ export const PAYMENT_SHEET_COLUMNS = [
   "purchaseId",
   "kyId",
   "email",
+  "phone",
   "passType",
   "amountPaid",
   "source",
@@ -58,6 +59,7 @@ export interface PaymentSheetRow {
   purchaseId: string;
   kyId: string;
   email: string;
+  phone?: string;
   passType: string;
   amountPaid: number;
   source: string;
@@ -73,6 +75,7 @@ export const ZONAL_SHEET_COLUMNS = [
   "registrationId",
   "kyId",
   "email",
+  "phone",
   "collegeSlug",
   "passType",
   "amount",
@@ -85,6 +88,7 @@ export interface ZonalSheetRow {
   registrationId: string;
   kyId: string;
   email: string;
+  phone?: string;
   collegeSlug: string;
   passType: string;
   amount: number;
@@ -98,6 +102,7 @@ export const ZONAL_EVENT_SHEET_COLUMNS = [
   "eventRegistrationId",
   "kyId",
   "email",
+  "phone",
   "collegeSlug",
   "eventId",
   "eventName",
@@ -108,6 +113,7 @@ export interface ZonalEventSheetRow {
   eventRegistrationId: string;
   kyId: string;
   email: string;
+  phone?: string;
   collegeSlug: string;
   eventId: string;
   eventName: string;
@@ -228,6 +234,7 @@ function toPaymentSheetValues(row: PaymentSheetRow): (string | number)[] {
     row.purchaseId,
     row.kyId,
     row.email,
+    row.phone ?? "",
     row.passType,
     row.amountPaid,
     row.source,
@@ -343,6 +350,7 @@ function toZonalSheetValues(row: ZonalSheetRow): (string | number)[] {
     row.registrationId,
     row.kyId,
     row.email,
+    row.phone ?? "",
     row.collegeSlug,
     row.passType,
     row.amount,
@@ -374,6 +382,7 @@ function toZonalEventSheetValues(row: ZonalEventSheetRow): string[] {
     row.eventRegistrationId,
     row.kyId,
     row.email,
+    row.phone ?? "",
     row.collegeSlug,
     row.eventId,
     row.eventName,

@@ -10,6 +10,7 @@
  *   npx tsx scripts/backfillZonalsDirect.ts --dry-run   # count only
  *   npx tsx scripts/backfillZonalsDirect.ts             # sync zonals
  */
+import { prisma } from "@root/prisma.js";
 import { ZonalUserCollegeModel } from "@root/databaseManagers/mongoose/index.js";
 import { logger } from "@logger/logger.js";
 import {
@@ -44,6 +45,26 @@ async function main(): Promise<void> {
   let failed = 0;
 
   for (const doc of docs) {
+    let phone = (doc.userSnapshot as { phone?: string } | undefined)?.phone ?? "";
+    if (!phone) {
+      const kyId = doc.userSnapshot?.kyId;
+      const email = doc.userSnapshot?.email;
+      let u =
+        doc.userId && !String(doc.userId).startsWith("UNMATCHED")
+          ? await prisma.user.findUnique({ where: { id: String(doc.userId) }, select: { phone: true } })
+          : null;
+      if (!u && kyId) {
+        u = await prisma.user.findFirst({ where: { kyId }, select: { phone: true } });
+      }
+      if (!u && email) {
+        u = await prisma.user.findFirst({
+          where: { email: { equals: email, mode: "insensitive" } },
+          select: { phone: true },
+        });
+      }
+      phone = u?.phone ?? "";
+    }
+
     for (const pass of doc.passes ?? []) {
       if (pass.paymentStatus !== "completed") continue;
       seen++;
@@ -53,6 +74,7 @@ async function main(): Promise<void> {
         registrationId: `${String(doc._id)}-${String(pass._id ?? pass.paymentId ?? pass.purchasedAt)}`,
         kyId: doc.userSnapshot?.kyId ?? "",
         email: doc.userSnapshot?.email ?? "",
+        phone,
         collegeSlug: doc.collegeSlug,
         passType: pass.passType,
         amount: pass.amount,

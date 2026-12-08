@@ -52,6 +52,7 @@ async function main(): Promise<void> {
         eventRegistrationId: `${String(doc._id)}-${eventId}`,
         kyId: doc.userSnapshot?.kyId ?? "",
         email: doc.userSnapshot?.email ?? "",
+        phone: (doc.userSnapshot as { phone?: string } | undefined)?.phone ?? "",
         collegeSlug: doc.collegeSlug,
         eventId,
         eventName,
