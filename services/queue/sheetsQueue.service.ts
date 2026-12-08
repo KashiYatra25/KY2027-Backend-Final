@@ -4,7 +4,10 @@ import { logger } from "@logger/logger.js";
 import {
   getMissingSheetsEnvVars,
   isSheetsExportConfigured,
+  type PaymentSheetRow,
   type UserSheetRow,
+  type ZonalEventSheetRow,
+  type ZonalSheetRow,
 } from "@services/googleSheets/googleSheets.service.js";
 
 // ═══════════════════════════════════════════════════════════════════
@@ -27,7 +30,32 @@ export interface UserProfileExportJobData {
   payload: UserSheetRow;
 }
 
-export type SheetsJobData = UserProfileExportJobData;
+export interface ManualPaymentExportJobData {
+  type: "manual-payment-export";
+  payload: PaymentSheetRow;
+}
+
+export interface WebsitePaymentExportJobData {
+  type: "website-payment-export";
+  payload: PaymentSheetRow;
+}
+
+export interface ZonalExportJobData {
+  type: "zonal-registration-export";
+  payload: ZonalSheetRow;
+}
+
+export interface ZonalEventExportJobData {
+  type: "zonal-event-export";
+  payload: ZonalEventSheetRow;
+}
+
+export type SheetsJobData =
+  | UserProfileExportJobData
+  | ManualPaymentExportJobData
+  | WebsitePaymentExportJobData
+  | ZonalExportJobData
+  | ZonalEventExportJobData;
 
 export const SHEETS_JOB_ATTEMPTS = 6;
 
@@ -101,6 +129,116 @@ export async function queueUserProfileExport(row: UserSheetRow): Promise<string 
   );
 
   logger.info("Sheets export job queued", { kyId: row.kyId, jobId: job.id });
+  return job.id ?? jobId;
+}
+
+async function queuePaymentExport(
+  type: "manual-payment-export" | "website-payment-export",
+  row: PaymentSheetRow,
+): Promise<string | null> {
+  if (!isSheetsExportConfigured()) {
+    logger.error("Google Sheets payment export skipped - exports are NOT configured", {
+      type,
+      purchaseId: row.purchaseId,
+      kyId: row.kyId,
+      missingEnvVars: getMissingSheetsEnvVars(),
+    });
+    return null;
+  }
+
+  const jobId = `sheet-${type}-${row.purchaseId}`;
+  const existing = await sheetsQueue.getJob(jobId);
+  if (existing) {
+    const state = await existing.getState();
+    if (state === "failed") {
+      await existing.remove();
+      logger.info("Removed failed Sheets payment export job before re-queueing", {
+        type,
+        purchaseId: row.purchaseId,
+        jobId,
+      });
+    }
+  }
+
+  const job = await sheetsQueue.add(type, { type, payload: row }, { jobId });
+  logger.info("Sheets payment export job queued", {
+    type,
+    purchaseId: row.purchaseId,
+    kyId: row.kyId,
+    jobId: job.id,
+  });
+  return job.id ?? jobId;
+}
+
+export async function queueManualPaymentExport(row: PaymentSheetRow): Promise<string | null> {
+  return queuePaymentExport("manual-payment-export", row);
+}
+
+export async function queueWebsitePaymentExport(row: PaymentSheetRow): Promise<string | null> {
+  return queuePaymentExport("website-payment-export", row);
+}
+
+export async function queueZonalRegistrationExport(row: ZonalSheetRow): Promise<string | null> {
+  if (!isSheetsExportConfigured()) {
+    logger.error("Google Sheets zonal export skipped - exports are NOT configured", {
+      registrationId: row.registrationId,
+      kyId: row.kyId,
+      missingEnvVars: getMissingSheetsEnvVars(),
+    });
+    return null;
+  }
+
+  const jobId = `sheet-zonal-${row.registrationId}`;
+  const existing = await sheetsQueue.getJob(jobId);
+  if (existing) {
+    const state = await existing.getState();
+    if (state === "failed") {
+      await existing.remove();
+    }
+  }
+
+  const job = await sheetsQueue.add(
+    "zonal-registration-export",
+    { type: "zonal-registration-export", payload: row },
+    { jobId },
+  );
+  logger.info("Sheets zonal export job queued", {
+    registrationId: row.registrationId,
+    kyId: row.kyId,
+    jobId: job.id,
+  });
+  return job.id ?? jobId;
+}
+
+export async function queueZonalEventExport(row: ZonalEventSheetRow): Promise<string | null> {
+  if (!isSheetsExportConfigured()) {
+    logger.error("Google Sheets zonal event export skipped - exports are NOT configured", {
+      eventRegistrationId: row.eventRegistrationId,
+      kyId: row.kyId,
+      missingEnvVars: getMissingSheetsEnvVars(),
+    });
+    return null;
+  }
+
+  const jobId = `sheet-zonal-event-${row.eventRegistrationId}`;
+  const existing = await sheetsQueue.getJob(jobId);
+  if (existing) {
+    const state = await existing.getState();
+    if (state === "failed") {
+      await existing.remove();
+    }
+  }
+
+  const job = await sheetsQueue.add(
+    "zonal-event-export",
+    { type: "zonal-event-export", payload: row },
+    { jobId },
+  );
+  logger.info("Sheets zonal event export job queued", {
+    eventRegistrationId: row.eventRegistrationId,
+    kyId: row.kyId,
+    jobId: job.id,
+  });
   return job.id ?? jobId;
 }
 

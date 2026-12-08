@@ -170,6 +170,10 @@ function createRuntimeEnvironment(
       GOOGLE_SHEETS_PRIVATE_KEY: z.string().optional(),
       GOOGLE_SHEETS_SPREADSHEET_ID: z.string().optional(),
       GOOGLE_SHEETS_TAB_NAME: z.string().min(1).default("Users"),
+      GOOGLE_SHEETS_PAYMENTS_SPREADSHEET_ID: z.string().optional(),
+      GOOGLE_SHEETS_MANUAL_PAYMENTS_TAB_NAME: z.string().min(1).default("Manual Payments"),
+      GOOGLE_SHEETS_WEBSITE_PAYMENTS_TAB_NAME: z.string().min(1).default("Website Payments"),
+      GOOGLE_SHEETS_ZONALS_TAB_NAME: z.string().min(1).default("Zonals Registrations"),
 
       // Runtime
       NODE_ENV: z.enum(["development", "test", "production"]).default("development"),

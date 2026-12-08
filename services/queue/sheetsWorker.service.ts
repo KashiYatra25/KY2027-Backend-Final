@@ -2,7 +2,11 @@ import { Worker, type Job } from "bullmq";
 import { env } from "@lib/env/environment.js";
 import { logger } from "@logger/logger.js";
 import {
+  appendManualPaymentRowIfMissing,
   appendUserRowIfMissing,
+  appendWebsitePaymentRowIfMissing,
+  appendZonalEventRowIfMissing,
+  appendZonalRegistrationRowIfMissing,
   describeSheetsError,
   getMissingSheetsEnvVars,
   isSheetsExportConfigured,
@@ -28,27 +32,43 @@ const JOBS_PER_MINUTE = 25;
 let sheetsWorker: Worker<SheetsJobData> | null = null;
 
 async function processJob(job: Job<SheetsJobData>): Promise<{ result: string }> {
-  if (job.data.type !== "user-profile-export") {
-    throw new Error(`Unknown sheets job type: ${String((job.data as { type?: unknown }).type)}`);
-  }
-
   const { kyId } = job.data.payload;
   const startedAt = Date.now();
 
   logger.debug("Processing Sheets export job", {
     jobId: job.id,
+    type: job.data.type,
     kyId,
     attempt: job.attemptsMade + 1,
     maxAttempts: SHEETS_JOB_ATTEMPTS,
   });
 
-  const result = await appendUserRowIfMissing(job.data.payload);
+  let result: string;
+  switch (job.data.type) {
+    case "user-profile-export":
+      result = await appendUserRowIfMissing(job.data.payload);
+      break;
+    case "manual-payment-export":
+      result = await appendManualPaymentRowIfMissing(job.data.payload);
+      break;
+    case "website-payment-export":
+      result = await appendWebsitePaymentRowIfMissing(job.data.payload);
+      break;
+    case "zonal-registration-export":
+      result = await appendZonalRegistrationRowIfMissing(job.data.payload);
+      break;
+    case "zonal-event-export":
+      result = await appendZonalEventRowIfMissing(job.data.payload);
+      break;
+    default:
+      throw new Error(`Unknown sheets job type: ${String((job.data as { type?: unknown }).type)}`);
+  }
 
   logger.info(
     result === "appended"
-      ? "User exported to Google Sheet"
-      : "User already present in Google Sheet - skipped",
-    { jobId: job.id, kyId, result, durationMs: Date.now() - startedAt },
+      ? "Row exported to Google Sheet"
+      : "Row already present in Google Sheet - skipped",
+    { jobId: job.id, type: job.data.type, kyId, result, durationMs: Date.now() - startedAt },
   );
 
   return { result };

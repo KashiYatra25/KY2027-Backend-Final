@@ -9,6 +9,7 @@ import {
   ZonalUserCollegeModel,
 } from "@root/databaseManagers/mongoose/index.js";
 import { queueManualPaymentRequestStatusEmail } from "@services/queue/emailQueue.service.js";
+import { queueManualPaymentExport, queueZonalRegistrationExport } from "@services/queue/sheetsQueue.service.js";
 import { invalidateProfileCache } from "@services/redis/entityCache.service.js";
 import { env } from "@lib/env/environment.js";
 import { logger } from "@logger/logger.js";
@@ -94,7 +95,7 @@ export const approveManualPaymentRequest = catchAsync(
           // Create/update zonal pass
           const eventLimit = request.passType === "ZONAL_MULTI" ? -1 : 1;
           
-          await ZonalUserCollegeModel.findOneAndUpdate(
+          const zonalDoc = await ZonalUserCollegeModel.findOneAndUpdate(
             { userId: user.userId, collegeSlug: request.collegeSlug },
             {
               $push: {
@@ -116,6 +117,24 @@ export const approveManualPaymentRequest = catchAsync(
             },
             { upsert: true, new: true },
           );
+
+          const latestPass = zonalDoc?.passes?.[zonalDoc.passes.length - 1];
+          queueZonalRegistrationExport({
+            registrationId: `${String(zonalDoc?._id ?? user.userId)}-${String(latestPass?._id ?? Date.now())}`,
+            kyId: user.kyId,
+            email: user.email,
+            collegeSlug: request.collegeSlug,
+            passType: request.passType === "ZONAL_MULTI" ? "MULTI_EVENT" : "SINGLE_EVENT",
+            amount: request.amount / request.users.length,
+            paymentSource: "manual",
+            paymentId: "",
+            purchasedAt: new Date().toISOString(),
+          }).catch((err) => {
+            logger.warn("Failed to queue manual zonal Sheets export", {
+              kyId: user.kyId,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          });
           
           // Also update user's isPaidUser status for zonal passes
           await prisma.user.update({
@@ -127,7 +146,7 @@ export const approveManualPaymentRequest = catchAsync(
           await invalidateProfileCache(user.userId);
         } else {
           // Create main festival purchase
-          await PurchaseModel.create({
+          const purchase = await PurchaseModel.create({
             userId: user.userId,
             source: "manual_other",
             passType: request.passType,
@@ -142,6 +161,26 @@ export const approveManualPaymentRequest = catchAsync(
               email: user.email,
               kyId: user.kyId,
             },
+          });
+
+          queueManualPaymentExport({
+            purchaseId: String(purchase._id),
+            kyId: user.kyId,
+            email: user.email,
+            passType: request.passType,
+            amountPaid: purchase.amountPaid,
+            source: "manual_other",
+            paymentMethod: request.paymentMethod.toLowerCase(),
+            verifiedBy: adminEmail,
+            bookingId: "",
+            paymentId: "",
+            verifiedAt: new Date().toISOString(),
+          }).catch((err) => {
+            logger.warn("Failed to queue manual payment Sheets export", {
+              purchaseId: String(purchase._id),
+              kyId: user.kyId,
+              error: err instanceof Error ? err.message : String(err),
+            });
           });
 
           // Update user's isPaidUser status

@@ -2,6 +2,7 @@ import type { Request, Response } from "express";
 import { prisma } from "@root/prisma.js";
 import { PurchaseModel } from "@root/databaseManagers/mongoose/index.js";
 import { queuePassesInvoiceEmail } from "@services/queue/emailQueue.service.js";
+import { queueWebsitePaymentExport } from "@services/queue/sheetsQueue.service.js";
 import { env } from "@lib/env/environment.js";
 import { logger } from "@logger/logger.js";
 import { invalidateProfileCache } from "@root/services/redis/entityCache.service.js";
@@ -256,7 +257,7 @@ async function handleRegistration(
   const { user, matchedBy } = matchResult;
 
   // Create purchase record
-  await PurchaseModel.create({
+  const purchase = await PurchaseModel.create({
     userId: user.id,
     source: "konfhub",
     passType,
@@ -287,6 +288,26 @@ async function handleRegistration(
       kyId: user.kyId,
       college: user.college,
     },
+  });
+
+  queueWebsitePaymentExport({
+    purchaseId: String(purchase._id),
+    kyId: user.kyId ?? "",
+    email: user.email,
+    passType,
+    amountPaid: attendee.amountPaid,
+    source: "konfhub",
+    paymentMethod: "konfhub",
+    verifiedBy: "konfhub_webhook",
+    bookingId: attendee.bookingId,
+    paymentId: attendee.paymentId ?? "",
+    verifiedAt: eventAt.toISOString(),
+  }).catch((err) => {
+    logger.warn("Failed to queue website payment Sheets export", {
+      purchaseId: String(purchase._id),
+      kyId: user.kyId,
+      error: err instanceof Error ? err.message : String(err),
+    });
   });
 
   // Mark user as paid (best-effort - Purchase is source of truth)

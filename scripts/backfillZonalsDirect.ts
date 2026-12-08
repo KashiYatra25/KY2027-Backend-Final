@@ -1,0 +1,87 @@
+/**
+ * Direct (Redis-free) backfill: write every completed ZonalUserCollegeModel
+ * pass to the "Zonals Registrations" Google Sheet tab.
+ *
+ * Rate limit: Google Sheets API v4 allows 60 requests/min per user per project.
+ * Each row makes 2 requests (get + append), so 28 rows/min (DELAY_MS = 2150)
+ * stays just below the 30 rows/min (60 req/min) boundary.
+ *
+ * Run with:
+ *   npx tsx scripts/backfillZonalsDirect.ts --dry-run   # count only
+ *   npx tsx scripts/backfillZonalsDirect.ts             # sync zonals
+ */
+import { ZonalUserCollegeModel } from "@root/databaseManagers/mongoose/index.js";
+import { logger } from "@logger/logger.js";
+import {
+  appendZonalRegistrationRowIfMissing,
+  describeSheetsError,
+  getMissingSheetsEnvVars,
+  isSheetsExportConfigured,
+} from "@services/googleSheets/googleSheets.service.js";
+
+const DELAY_MS = 2150; // ~28 rows/min (56 req/min, just below 60 req/min limit)
+
+async function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function main(): Promise<void> {
+  const dryRun = process.argv.includes("--dry-run");
+  if (!isSheetsExportConfigured()) {
+    logger.error("Zonals backfill aborted - Google Sheets export is NOT configured", {
+      missingEnvVars: getMissingSheetsEnvVars(),
+    });
+    process.exitCode = 1;
+    return;
+  }
+
+  const docs = await ZonalUserCollegeModel.find({}).lean();
+  logger.info("Zonals direct backfill starting", { totalDocs: docs.length, dryRun });
+
+  let seen = 0;
+  let appended = 0;
+  let duplicates = 0;
+  let failed = 0;
+
+  for (const doc of docs) {
+    for (const pass of doc.passes ?? []) {
+      if (pass.paymentStatus !== "completed") continue;
+      seen++;
+      if (dryRun) continue;
+
+      const row = {
+        registrationId: `${String(doc._id)}-${String(pass._id ?? pass.paymentId ?? pass.purchasedAt)}`,
+        kyId: doc.userSnapshot?.kyId ?? "",
+        email: doc.userSnapshot?.email ?? "",
+        collegeSlug: doc.collegeSlug,
+        passType: pass.passType,
+        amount: pass.amount,
+        paymentSource: pass.paymentSource,
+        paymentId: pass.paymentId ?? "",
+        purchasedAt: (pass.purchasedAt ?? new Date()).toISOString(),
+      };
+
+      try {
+        const result = await appendZonalRegistrationRowIfMissing(row);
+        if (result === "appended") appended++;
+        else duplicates++;
+      } catch (error) {
+        failed++;
+        logger.error("Zonals backfill: failed to write row", {
+          registrationId: row.registrationId,
+          ...describeSheetsError(error),
+        });
+      }
+      await sleep(DELAY_MS);
+    }
+  }
+
+  logger.info("Zonals direct backfill finished", { seen, appended, duplicates, failed, dryRun });
+}
+
+main().catch((error) => {
+  logger.error("Zonals backfill crashed", {
+    error: error instanceof Error ? error.message : String(error),
+  });
+  process.exitCode = 1;
+});

@@ -40,6 +40,81 @@ export interface UserSheetRow {
   profileCompletedAt: string;
 }
 
+export const PAYMENT_SHEET_COLUMNS = [
+  "purchaseId",
+  "kyId",
+  "email",
+  "passType",
+  "amountPaid",
+  "source",
+  "paymentMethod",
+  "verifiedBy",
+  "bookingId",
+  "paymentId",
+  "verifiedAt",
+] as const;
+
+export interface PaymentSheetRow {
+  purchaseId: string;
+  kyId: string;
+  email: string;
+  passType: string;
+  amountPaid: number;
+  source: string;
+  paymentMethod: string;
+  verifiedBy: string;
+  bookingId: string;
+  paymentId: string;
+  /** ISO-8601 timestamp */
+  verifiedAt: string;
+}
+
+export const ZONAL_SHEET_COLUMNS = [
+  "registrationId",
+  "kyId",
+  "email",
+  "collegeSlug",
+  "passType",
+  "amount",
+  "paymentSource",
+  "paymentId",
+  "purchasedAt",
+] as const;
+
+export interface ZonalSheetRow {
+  registrationId: string;
+  kyId: string;
+  email: string;
+  collegeSlug: string;
+  passType: string;
+  amount: number;
+  paymentSource: string;
+  paymentId: string;
+  /** ISO-8601 timestamp */
+  purchasedAt: string;
+}
+
+export const ZONAL_EVENT_SHEET_COLUMNS = [
+  "eventRegistrationId",
+  "kyId",
+  "email",
+  "collegeSlug",
+  "eventId",
+  "eventName",
+  "registeredAt",
+] as const;
+
+export interface ZonalEventSheetRow {
+  eventRegistrationId: string;
+  kyId: string;
+  email: string;
+  collegeSlug: string;
+  eventId: string;
+  eventName: string;
+  /** ISO-8601 timestamp */
+  registeredAt: string;
+}
+
 export type AppendResult = "appended" | "duplicate";
 
 const REQUEST_TIMEOUT_MS = 15_000;
@@ -148,45 +223,177 @@ export function describeSheetsError(error: unknown): { message: string; code?: n
   return { message: String(error) };
 }
 
+function toPaymentSheetValues(row: PaymentSheetRow): (string | number)[] {
+  return [
+    row.purchaseId,
+    row.kyId,
+    row.email,
+    row.passType,
+    row.amountPaid,
+    row.source,
+    row.paymentMethod,
+    row.verifiedBy,
+    row.bookingId,
+    row.paymentId,
+    row.verifiedAt,
+  ];
+}
+
+/**
+ * Shared helper: append a row to a tab unless dedupKey already exists in column A.
+ * Throws on any API failure so the caller (BullMQ) can retry.
+ */
+async function appendRowIfMissing(
+  spreadsheetId: string,
+  tabName: string,
+  columnCount: number,
+  dedupKey: string,
+  values: (string | number | boolean)[],
+  logContext: Record<string, unknown>,
+): Promise<AppendResult> {
+  const config = getConfig();
+  const client = getClient(config);
+
+  const existing = await client.spreadsheets.values.get(
+    {
+      spreadsheetId,
+      range: tabRange(tabName, "A:A"),
+      majorDimension: "COLUMNS",
+    },
+    { timeout: REQUEST_TIMEOUT_MS },
+  );
+  const existingKeys = existing.data.values?.[0] ?? [];
+  if (existingKeys.includes(dedupKey)) {
+    return "duplicate";
+  }
+
+  const res = await client.spreadsheets.values.append(
+    {
+      spreadsheetId,
+      range: tabRange(tabName, `A:${String.fromCharCode(64 + columnCount)}`),
+      valueInputOption: "RAW",
+      insertDataOption: "INSERT_ROWS",
+      requestBody: { values: [values] },
+    },
+    { timeout: REQUEST_TIMEOUT_MS },
+  );
+
+  logger.debug("Google Sheets row appended", {
+    ...logContext,
+    tabName,
+    updatedRange: res.data.updates?.updatedRange,
+    updatedRows: res.data.updates?.updatedRows,
+  });
+
+  return "appended";
+}
+
 /**
  * Append the row unless a row with the same kyId already exists.
  * Throws on any API failure so the caller (BullMQ) can retry.
  */
 export async function appendUserRowIfMissing(row: UserSheetRow): Promise<AppendResult> {
   const config = getConfig();
-  const client = getClient(config);
-
-  // 1. Duplicate check against the kyId column.
-  const existing = await client.spreadsheets.values.get(
-    {
-      spreadsheetId: config.spreadsheetId,
-      range: tabRange(config.tabName, "A:A"),
-      majorDimension: "COLUMNS",
-    },
-    { timeout: REQUEST_TIMEOUT_MS },
+  return appendRowIfMissing(
+    config.spreadsheetId,
+    config.tabName,
+    SHEET_COLUMNS.length,
+    row.kyId,
+    toSheetValues(row),
+    { kyId: row.kyId },
   );
-  const kyIds = existing.data.values?.[0] ?? [];
-  if (kyIds.includes(row.kyId)) {
-    return "duplicate";
-  }
+}
 
-  // 2. Append.
-  const res = await client.spreadsheets.values.append(
-    {
-      spreadsheetId: config.spreadsheetId,
-      range: tabRange(config.tabName, `A:${String.fromCharCode(64 + SHEET_COLUMNS.length)}`),
-      valueInputOption: "RAW",
-      insertDataOption: "INSERT_ROWS",
-      requestBody: { values: [toSheetValues(row)] },
-    },
-    { timeout: REQUEST_TIMEOUT_MS },
+/**
+ * Append a verified manual payment row to the Manual Payments tab.
+ */
+export async function appendManualPaymentRowIfMissing(row: PaymentSheetRow): Promise<AppendResult> {
+  const config = getConfig();
+  const spreadsheetId = clean(env.GOOGLE_SHEETS_PAYMENTS_SPREADSHEET_ID) ?? config.spreadsheetId;
+  const tabName = clean(env.GOOGLE_SHEETS_MANUAL_PAYMENTS_TAB_NAME) ?? "Manual Payments";
+  return appendRowIfMissing(
+    spreadsheetId,
+    tabName,
+    PAYMENT_SHEET_COLUMNS.length,
+    row.purchaseId,
+    toPaymentSheetValues(row),
+    { purchaseId: row.purchaseId, kyId: row.kyId },
   );
+}
 
-  logger.debug("Google Sheets row appended", {
-    kyId: row.kyId,
-    updatedRange: res.data.updates?.updatedRange,
-    updatedRows: res.data.updates?.updatedRows,
-  });
+/**
+ * Append a verified website (KonfHub) payment row to the Website Payments tab.
+ */
+export async function appendWebsitePaymentRowIfMissing(row: PaymentSheetRow): Promise<AppendResult> {
+  const config = getConfig();
+  const spreadsheetId = clean(env.GOOGLE_SHEETS_PAYMENTS_SPREADSHEET_ID) ?? config.spreadsheetId;
+  const tabName = clean(env.GOOGLE_SHEETS_WEBSITE_PAYMENTS_TAB_NAME) ?? "Website Payments";
+  return appendRowIfMissing(
+    spreadsheetId,
+    tabName,
+    PAYMENT_SHEET_COLUMNS.length,
+    row.purchaseId,
+    toPaymentSheetValues(row),
+    { purchaseId: row.purchaseId, kyId: row.kyId },
+  );
+}
 
-  return "appended";
+function toZonalSheetValues(row: ZonalSheetRow): (string | number)[] {
+  return [
+    row.registrationId,
+    row.kyId,
+    row.email,
+    row.collegeSlug,
+    row.passType,
+    row.amount,
+    row.paymentSource,
+    row.paymentId,
+    row.purchasedAt,
+  ];
+}
+
+/**
+ * Append a zonals event registration row to the Zonals Registrations tab.
+ */
+export async function appendZonalRegistrationRowIfMissing(row: ZonalSheetRow): Promise<AppendResult> {
+  const config = getConfig();
+  const spreadsheetId = clean(env.GOOGLE_SHEETS_PAYMENTS_SPREADSHEET_ID) ?? config.spreadsheetId;
+  const tabName = clean(env.GOOGLE_SHEETS_ZONALS_TAB_NAME) ?? "Zonals Registrations";
+  return appendRowIfMissing(
+    spreadsheetId,
+    tabName,
+    ZONAL_SHEET_COLUMNS.length,
+    row.registrationId,
+    toZonalSheetValues(row),
+    { registrationId: row.registrationId, kyId: row.kyId, collegeSlug: row.collegeSlug },
+  );
+}
+
+function toZonalEventSheetValues(row: ZonalEventSheetRow): string[] {
+  return [
+    row.eventRegistrationId,
+    row.kyId,
+    row.email,
+    row.collegeSlug,
+    row.eventId,
+    row.eventName,
+    row.registeredAt,
+  ];
+}
+
+/**
+ * Append a zonals event registration row to the Events tab.
+ */
+export async function appendZonalEventRowIfMissing(row: ZonalEventSheetRow): Promise<AppendResult> {
+  const config = getConfig();
+  const spreadsheetId = clean(env.GOOGLE_SHEETS_PAYMENTS_SPREADSHEET_ID) ?? config.spreadsheetId;
+  const tabName = clean(process.env.GOOGLE_SHEETS_ZONAL_EVENTS_TAB_NAME) ?? "Events";
+  return appendRowIfMissing(
+    spreadsheetId,
+    tabName,
+    ZONAL_EVENT_SHEET_COLUMNS.length,
+    row.eventRegistrationId,
+    toZonalEventSheetValues(row),
+    { eventRegistrationId: row.eventRegistrationId, kyId: row.kyId, collegeSlug: row.collegeSlug },
+  );
 }

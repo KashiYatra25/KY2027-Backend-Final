@@ -2,6 +2,7 @@ import type { Request, Response } from "express";
 import { prisma } from "@root/prisma.js";
 import { ZonalUserCollegeModel, PurchaseModel } from "@root/databaseManagers/mongoose/index.js";
 import { queuePassesInvoiceEmail } from "@services/queue/emailQueue.service.js";
+import { queueZonalRegistrationExport } from "@services/queue/sheetsQueue.service.js";
 import { env } from "@lib/env/environment.js";
 import { logger } from "@logger/logger.js";
 import { metrics } from "@services/metrics/index.js";
@@ -277,7 +278,8 @@ async function handleRegistration(
   );
 
   // Check if pass was actually added by looking for our paymentId
-  const passWasAdded = result.passes.some(p => p.paymentId === attendee.bookingId);
+  const addedPass = result.passes.find(p => p.paymentId === attendee.bookingId);
+  const passWasAdded = Boolean(addedPass);
   
   if (!passWasAdded) {
     // Our pass wasn't in the result - it was already there (idempotent)
