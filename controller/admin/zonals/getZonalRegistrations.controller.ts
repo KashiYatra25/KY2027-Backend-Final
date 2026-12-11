@@ -189,7 +189,7 @@ const getZonalRegistrations = catchAsync(
       ZonalUserCollegeModel.countDocuments({ "passes.paymentStatus": "completed" }),
       ZonalUserCollegeModel.countDocuments({ "passes.paymentStatus": "pending" }),
       ZonalUserCollegeModel.aggregate([
-        { $project: { count: { $size: "$registeredEvents" } } },
+        { $project: { count: { $size: { $ifNull: ["$registeredEvents", []] } } } },
         { $group: { _id: null, total: { $sum: "$count" } } },
       ]).then(result => result[0]?.total || 0),
     ]);
@@ -213,7 +213,7 @@ const getZonalRegistrations = catchAsync(
         $group: {
           _id: "$collegeSlug",
           count: { $sum: 1 },
-          registeredEvents: { $sum: { $size: "$registeredEvents" } },
+          registeredEvents: { $sum: { $size: { $ifNull: ["$registeredEvents", []] } } },
         },
       },
       { $sort: { count: -1 } },
