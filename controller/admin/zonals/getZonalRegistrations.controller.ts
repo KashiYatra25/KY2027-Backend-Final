@@ -104,16 +104,19 @@ const getZonalRegistrations = catchAsync(
     const zonalRegistrationsWithDetails = zonalPasses.map(zonal => {
       const user = userMap.get(zonal.userId);
       
+      const passes = zonal.passes || [];
+      const registeredEvents = zonal.registeredEvents || [];
+
       // Calculate totals
-      const totalPasses = zonal.passes.length;
-      const completedPasses = zonal.passes.filter(p => p.paymentStatus === "completed").length;
-      const totalAmount = zonal.passes
+      const totalPasses = passes.length;
+      const completedPasses = passes.filter(p => p.paymentStatus === "completed").length;
+      const totalAmount = passes
         .filter(p => p.paymentStatus === "completed")
         .reduce((sum, p) => sum + (p.amount || 0), 0);
       
       // Get latest pass purchase
-      const latestPass = zonal.passes.length > 0 
-        ? zonal.passes.reduce((latest, p) => 
+      const latestPass = passes.length > 0 
+        ? passes.reduce((latest, p) => 
             new Date(p.purchasedAt || 0) > new Date(latest.purchasedAt || 0) ? p : latest
           )
         : null;
@@ -123,9 +126,9 @@ const getZonalRegistrations = catchAsync(
         userId: zonal.userId,
         collegeSlug: zonal.collegeSlug,
         eventLimit: zonal.eventLimit,
-        registeredEventsCount: zonal.registeredEvents.length,
-        registeredEvents: zonal.registeredEvents,
-        passes: zonal.passes.map(p => ({
+        registeredEventsCount: registeredEvents.length,
+        registeredEvents,
+        passes: passes.map(p => ({
           id: p._id?.toString(),
           passType: p.passType,
           amount: p.amount,

@@ -3,6 +3,8 @@ import { catchAsync, type VerifiedRequest } from "zodex-axon/core";
 import { OkResponseStrategy } from "zodex-axon/responses";
 import { BadRequest } from "zodex-axon/errors";
 import { ZonalUserCollegeModel } from "@root/databaseManagers/mongoose/zonals/index.js";
+import { prisma } from "@root/prisma.js";
+import { queueZonalEventExport } from "@services/queue/sheetsQueue.service.js";
 import type { AuthenticatedUserRequestWithVerifiedEmail } from "@helper/types/auth.types.js";
 import type { ZonalEventParamsRequestSchemaType } from "@schemas/zonals/zonals.schema.js";
 
@@ -81,6 +83,25 @@ export const registerForZonalEvent = catchAsync(
       });
       return;
     }
+
+    prisma.user
+      .findUnique({
+        where: { id: userId },
+        select: { kyId: true, email: true, phone: true },
+      })
+      .then((user) =>
+        queueZonalEventExport({
+          eventRegistrationId: `${result._id.toString()}-${eventSlug}`,
+          kyId: user?.kyId || result.userSnapshot?.kyId || "",
+          email: user?.email || result.userSnapshot?.email || "",
+          phone: user?.phone || result.userSnapshot?.phone || "",
+          collegeSlug,
+          eventId: eventSlug,
+          eventName: eventSlug,
+          registeredAt: new Date().toISOString(),
+        })
+      )
+      .catch(() => {});
 
     new OkResponseStrategy().handleResponse(res, {
       info: "Successfully registered for event",

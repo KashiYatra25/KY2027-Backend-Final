@@ -406,3 +406,53 @@ export async function appendZonalEventRowIfMissing(row: ZonalEventSheetRow): Pro
     { eventRegistrationId: row.eventRegistrationId, kyId: row.kyId, collegeSlug: row.collegeSlug },
   );
 }
+
+/**
+ * Delete a zonals event registration row from the Events tab by eventRegistrationId.
+ */
+export async function deleteZonalEventRow(eventRegistrationId: string): Promise<boolean> {
+  if (!clean(env.GOOGLE_SHEETS_CLIENT_EMAIL) || !clean(env.GOOGLE_SHEETS_PRIVATE_KEY)) {
+    return false;
+  }
+
+  const config = getConfig();
+  const spreadsheetId = clean(env.GOOGLE_SHEETS_PAYMENTS_SPREADSHEET_ID) ?? config.spreadsheetId;
+  const tabName = clean(process.env.GOOGLE_SHEETS_ZONAL_EVENTS_TAB_NAME) ?? "Events";
+  const sheets = getClient(config);
+
+  const colRes = await sheets.spreadsheets.values.get({
+    spreadsheetId,
+    range: tabRange(tabName, "A:A"),
+  });
+  const values = colRes.data.values ?? [];
+  const rowIndex = values.findIndex((r: unknown[]) => r[0] === eventRegistrationId);
+  if (rowIndex <= 0) return false; // 0 is header, -1 is not found
+
+  const meta = await sheets.spreadsheets.get({
+    spreadsheetId,
+    fields: "sheets(properties(sheetId,title))",
+  });
+  const sheetId = meta.data.sheets?.find((s: sheets_v4.Schema$Sheet) => s.properties?.title === tabName)?.properties?.sheetId;
+  if (sheetId === undefined || sheetId === null) return false;
+
+  await sheets.spreadsheets.batchUpdate({
+    spreadsheetId,
+    requestBody: {
+      requests: [
+        {
+          deleteDimension: {
+            range: {
+              sheetId,
+              dimension: "ROWS",
+              startIndex: rowIndex,
+              endIndex: rowIndex + 1,
+            },
+          },
+        },
+      ],
+    },
+  });
+
+  logger.info({ msg: "Deleted zonal event row from Google Sheet", eventRegistrationId, tabName, rowIndex });
+  return true;
+}

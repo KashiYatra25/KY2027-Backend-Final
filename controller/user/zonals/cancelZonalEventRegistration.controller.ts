@@ -3,6 +3,7 @@ import { catchAsync, type VerifiedRequest } from "zodex-axon/core";
 import { OkResponseStrategy } from "zodex-axon/responses";
 import { BadRequest, NotFound } from "zodex-axon/errors";
 import { ZonalUserCollegeModel } from "@root/databaseManagers/mongoose/zonals/index.js";
+import { deleteZonalEventRow } from "@services/googleSheets/googleSheets.service.js";
 import type { AuthenticatedUserRequestWithVerifiedEmail } from "@helper/types/auth.types.js";
 import type { ZonalEventParamsRequestSchemaType } from "@schemas/zonals/zonals.schema.js";
 
@@ -47,6 +48,8 @@ export const cancelZonalEventRegistration = catchAsync(
       { userId, collegeSlug },
       { $pull: { registeredEvents: eventSlug } }
     );
+
+    deleteZonalEventRow(`${doc._id.toString()}-${eventSlug}`).catch(() => {});
 
     new OkResponseStrategy().handleResponse(res, {
       info: "Registration cancelled successfully",
