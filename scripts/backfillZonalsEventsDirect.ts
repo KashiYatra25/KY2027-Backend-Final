@@ -6,6 +6,7 @@
  *   npx tsx scripts/backfillZonalsEventsDirect.ts --dry-run   # count only
  *   npx tsx scripts/backfillZonalsEventsDirect.ts             # sync all
  */
+import { prisma } from "@root/prisma.js";
 import { ZonalUserCollegeModel } from "@root/databaseManagers/mongoose/index.js";
 import { logger } from "@logger/logger.js";
 import {
@@ -31,7 +32,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  const docs = await ZonalUserCollegeModel.find({}).lean();
+  const docs = await ZonalUserCollegeModel.find({ collegeSlug: "ogi" }).lean();
   logger.info("Zonals events backfill starting", { totalDocs: docs.length, dryRun });
 
   let seen = 0;
@@ -40,19 +41,49 @@ async function main(): Promise<void> {
   let failed = 0;
 
   for (const doc of docs) {
-    for (const ev of doc.registeredEvents ?? []) {
+    const events = doc.registeredEvents ?? [];
+    if (events.length === 0) continue;
+
+    let kyId = doc.userSnapshot?.kyId ?? "";
+    let email = doc.userSnapshot?.email ?? "";
+    let phone = (doc.userSnapshot as { phone?: string } | undefined)?.phone ?? "";
+    const uid = String(doc.userId || "");
+    const isUnmatched = uid.toLowerCase().startsWith("unmatched:");
+    if (!email && isUnmatched) {
+      email = uid.slice("unmatched:".length);
+    }
+    if (!kyId || !email || !phone) {
+      let u =
+        uid && !isUnmatched
+          ? await prisma.user.findUnique({ where: { id: uid }, select: { kyId: true, email: true, phone: true } })
+          : null;
+      if (!u && kyId) {
+        u = await prisma.user.findFirst({ where: { kyId }, select: { kyId: true, email: true, phone: true } });
+      }
+      if (!u && email) {
+        u = await prisma.user.findFirst({
+          where: { email: { equals: email, mode: "insensitive" } },
+          select: { kyId: true, email: true, phone: true },
+        });
+      }
+      kyId = u?.kyId || kyId;
+      email = u?.email || email;
+      phone = u?.phone || phone;
+    }
+
+    for (const ev of events) {
       seen++;
       if (dryRun) continue;
 
-      const eventId = String((ev as { eventId?: unknown }).eventId ?? "");
-      const eventName = String((ev as { eventName?: unknown }).eventName ?? eventId);
-      const registeredAt = (ev as { registeredAt?: Date }).registeredAt ?? new Date();
+      const eventId = typeof ev === "string" ? ev : String((ev as { eventId?: unknown }).eventId ?? "");
+      const eventName = typeof ev === "string" ? ev : String((ev as { eventName?: unknown }).eventName ?? eventId);
+      const registeredAt = typeof ev === "string" ? new Date() : ((ev as { registeredAt?: Date }).registeredAt ?? new Date());
 
       const row = {
         eventRegistrationId: `${String(doc._id)}-${eventId}`,
-        kyId: doc.userSnapshot?.kyId ?? "",
-        email: doc.userSnapshot?.email ?? "",
-        phone: (doc.userSnapshot as { phone?: string } | undefined)?.phone ?? "",
+        kyId,
+        email,
+        phone,
         collegeSlug: doc.collegeSlug,
         eventId,
         eventName,
