@@ -36,7 +36,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  const docs = await ZonalUserCollegeModel.find({}).lean();
+  const docs = await ZonalUserCollegeModel.find({ collegeSlug: "ogi" }).lean();
   logger.info("Zonals direct backfill starting", { totalDocs: docs.length, dryRun });
 
   let seen = 0;
@@ -45,35 +45,42 @@ async function main(): Promise<void> {
   let failed = 0;
 
   for (const doc of docs) {
+    let kyId = doc.userSnapshot?.kyId ?? "";
+    let email = doc.userSnapshot?.email ?? "";
     let phone = (doc.userSnapshot as { phone?: string } | undefined)?.phone ?? "";
-    if (!phone) {
-      const kyId = doc.userSnapshot?.kyId;
-      const email = doc.userSnapshot?.email;
+    const uid = String(doc.userId || "");
+    const isUnmatched = uid.toLowerCase().startsWith("unmatched:");
+    if (!email && isUnmatched) {
+      email = uid.slice("unmatched:".length);
+    }
+    if (!kyId || !email || !phone) {
       let u =
-        doc.userId && !String(doc.userId).startsWith("UNMATCHED")
-          ? await prisma.user.findUnique({ where: { id: String(doc.userId) }, select: { phone: true } })
+        uid && !isUnmatched
+          ? await prisma.user.findUnique({ where: { id: uid }, select: { kyId: true, email: true, phone: true } })
           : null;
       if (!u && kyId) {
-        u = await prisma.user.findFirst({ where: { kyId }, select: { phone: true } });
+        u = await prisma.user.findFirst({ where: { kyId }, select: { kyId: true, email: true, phone: true } });
       }
       if (!u && email) {
         u = await prisma.user.findFirst({
           where: { email: { equals: email, mode: "insensitive" } },
-          select: { phone: true },
+          select: { kyId: true, email: true, phone: true },
         });
       }
-      phone = u?.phone ?? "";
+      kyId = u?.kyId || kyId;
+      email = u?.email || email;
+      phone = u?.phone || phone;
     }
 
     for (const pass of doc.passes ?? []) {
-      if (pass.paymentStatus !== "completed") continue;
+      if (pass.paymentStatus !== "completed" || !(pass.amount > 0)) continue;
       seen++;
       if (dryRun) continue;
 
       const row = {
         registrationId: `${String(doc._id)}-${String(pass._id ?? pass.paymentId ?? pass.purchasedAt)}`,
-        kyId: doc.userSnapshot?.kyId ?? "",
-        email: doc.userSnapshot?.email ?? "",
+        kyId,
+        email,
         phone,
         collegeSlug: doc.collegeSlug,
         passType: pass.passType,

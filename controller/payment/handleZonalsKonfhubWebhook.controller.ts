@@ -350,24 +350,32 @@ async function handleRegistration(
 
   // Queue Google Sheets export for the newly persisted zonal pass
   if (result) {
-    queueZonalRegistrationExport({
-      registrationId: `${result._id.toString()}-${attendee.bookingId}`,
-      kyId: attendee.kyId || "",
-      email: user.email,
-      phone: attendee.phone || "",
-      collegeSlug: college,
-      passType,
-      amount: attendee.amountPaid,
-      paymentSource: "konfhub",
-      paymentId: attendee.bookingId,
-      purchasedAt: eventAt.toISOString(),
-    }).catch((err) => {
-      logger.error({
-        msg: "Failed to queue zonal registration export",
-        error: err instanceof Error ? err.message : String(err),
-        ...logContext,
+    prisma.user
+      .findUnique({
+        where: { id: user.id },
+        select: { kyId: true, phone: true },
+      })
+      .then((dbUser) =>
+        queueZonalRegistrationExport({
+          registrationId: `${result._id.toString()}-${attendee.bookingId}`,
+          kyId: dbUser?.kyId || attendee.kyId || "",
+          email: user.email,
+          phone: dbUser?.phone || attendee.phone || "",
+          collegeSlug: college,
+          passType,
+          amount: attendee.amountPaid,
+          paymentSource: "konfhub",
+          paymentId: attendee.bookingId,
+          purchasedAt: eventAt.toISOString(),
+        })
+      )
+      .catch((err) => {
+        logger.error({
+          msg: "Failed to queue zonal registration export",
+          error: err instanceof Error ? err.message : String(err),
+          ...logContext,
+        });
       });
-    });
   }
 
   // ═══════════════════════════════════════════════════════════════════
