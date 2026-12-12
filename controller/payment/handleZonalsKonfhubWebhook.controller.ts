@@ -140,7 +140,7 @@ async function handleRegistration(
   // Build the pass object
   const newPass = {
     passType,
-    amount: attendee.amountPaid,
+    amount: attendee.ticketPrice,
     paymentStatus: "completed" as const,
     paymentId: attendee.bookingId,
     paymentSource: "konfhub" as const,
@@ -205,7 +205,7 @@ async function handleRegistration(
           userId: userId, // "unmatched:email@example.com"
           source: "konfhub",
           passType: `Zonals ${college.toUpperCase()} - ${passType === "MULTI_EVENT" ? "Multi Event" : "Single Event"}`,
-          amountPaid: Math.round(attendee.amountPaid * 100), // Convert to paise
+          amountPaid: attendee.ticketPrice,
           currency: attendee.currency,
           status: "VERIFIED",
           benefits: {
@@ -316,7 +316,7 @@ async function handleRegistration(
         userId: user.id,
         source: "konfhub",
         passType: `Zonals ${college.toUpperCase()} - ${passType === "MULTI_EVENT" ? "Multi Event" : "Single Event"}`,
-        amountPaid: Math.round(attendee.amountPaid * 100), // Convert to paise
+        amountPaid: attendee.ticketPrice,
         currency: attendee.currency,
         status: "VERIFIED",
         benefits: {
@@ -363,7 +363,7 @@ async function handleRegistration(
           phone: dbUser?.phone || attendee.phone || "",
           collegeSlug: college,
           passType,
-          amount: attendee.amountPaid,
+          amount: attendee.ticketPrice,
           paymentSource: "konfhub",
           paymentId: attendee.bookingId,
           purchasedAt: eventAt.toISOString(),
