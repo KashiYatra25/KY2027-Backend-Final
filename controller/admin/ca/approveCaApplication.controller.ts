@@ -9,6 +9,7 @@ import type { CaApplicationApprovalRequestSchemaType } from "@schemas/admin/caAp
 import { referralIdService } from "@root/services/referral/index.js";
 import { queueCaApplicationStatusEmail } from "@root/services/queue/index.js";
 import { env } from "@lib/env/environment.js";
+import { invalidateProfileCache } from "@services/redis/entityCache.service.js";
 
 /**
  * POST /admin/ca/approve
@@ -82,6 +83,9 @@ export const approveCaApplication = catchAsync(
           },
         },
       });
+
+      // CA status is part of the cached profile (isCa)
+      await invalidateProfileCache(application.userId);
 
       // Queue rejection email notification
       const userName = updatedApplication.user.firstName 
@@ -161,6 +165,9 @@ export const approveCaApplication = catchAsync(
 
       return { updatedApplication, caProfile };
     });
+
+    // CA status is part of the cached profile (isCa)
+    await invalidateProfileCache(application.userId);
 
     logger.info("CA application approved", {
       applicationId,

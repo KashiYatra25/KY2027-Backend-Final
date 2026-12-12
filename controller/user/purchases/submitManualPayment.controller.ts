@@ -3,7 +3,7 @@ import { catchAsync, type VerifiedRequest } from "zodex-axon/core";
 import { OkResponseStrategy } from "zodex-axon/responses";
 import { BadRequest, NotFound } from "zodex-axon/errors";
 import { prisma } from "@root/prisma.js";
-import { PurchaseModel } from "@root/databaseManagers/mongoose/index.js";
+import { PurchaseModel, MAIN_FEST_PURCHASE_FILTER } from "@root/databaseManagers/mongoose/index.js";
 import { logger } from "@logger/logger.js";
 import type { AuthenticatedUserRequestWithVerifiedEmail } from "@helper/types/auth.types.js";
 import type { SubmitManualPaymentBody } from "@controller/user/helper/types/purchases.types.js";
@@ -47,6 +47,7 @@ export const submitManualPaymentRequest = catchAsync(
       const existingActive = await PurchaseModel.findOne({
         userId,
         status: { $in: ["VERIFIED", "CHECKED_IN"] },
+        ...MAIN_FEST_PURCHASE_FILTER,
       });
 
       if (existingActive) {

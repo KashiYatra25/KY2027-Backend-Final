@@ -4,11 +4,14 @@ import { catchAsync, type VerifiedRequest } from "zodex-axon/core";
 import { ZonalUserCollegeModel } from "@root/databaseManagers/mongoose/zonals/index.js";
 import type { AuthenticatedUserRequestWithVerifiedEmail } from "@helper/types/auth.types.js";
 import type { ZonalEventParamsRequestSchemaType } from "@schemas/zonals/zonals.schema.js";
+import { getZonalCollege } from "@root/controller/user/zonals/zonalColleges.config.js";
 
 // ═══════════════════════════════════════════════════════════════════
 // ZONAL EVENT REGISTRATION ELIGIBILITY MIDDLEWARE
 //
 // Checks if user can register for a zonal event:
+// 0. College exists in zonal config, is "registration-open", and
+//    eventSlug is one of that college's events
 // 1. Has a document for this college with eventLimit > 0 or -1 (unlimited)
 // 2. Not already registered for the event
 // 3. Haven't exceeded their limit
@@ -38,6 +41,32 @@ export const checkZonalEventRegistrationEligibilityMiddleware = catchAsync(
   ): Promise<void> => {
     const { collegeSlug, eventSlug } = req.validatedParams;
     const userId = req.user.id;
+
+    // 0. Validate college + event against the shared zonal config
+    const college = getZonalCollege(collegeSlug);
+    if (!college) {
+      return next(
+        new NotFound().handleResponse(res, {
+          info: `Zonal college "${collegeSlug}" not found`,
+        })
+      );
+    }
+
+    if (college.status !== "registration-open") {
+      return next(
+        new BadRequest().handleResponse(res, {
+          info: `Registration is not open for ${college.shortName} zonals`,
+        })
+      );
+    }
+
+    if (!college.events.some((e) => e.slug === eventSlug)) {
+      return next(
+        new NotFound().handleResponse(res, {
+          info: `Event "${eventSlug}" not found for ${college.shortName} zonals`,
+        })
+      );
+    }
 
     // 1. Find user's document for this college
     const doc = await ZonalUserCollegeModel.findOne({ userId, collegeSlug });

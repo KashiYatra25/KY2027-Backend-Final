@@ -1,36 +1,51 @@
 import type { Response, NextFunction } from "express";
-import { catchAsync } from "zodex-axon/core";
+import { catchAsync, type VerifiedRequest } from "zodex-axon/core";
 import { OkResponseStrategy } from "zodex-axon/responses";
 import { prisma } from "@root/prisma.js";
 import { ZonalUserCollegeModel } from "@root/databaseManagers/mongoose/index.js";
 import type { AdminRequestWithVerifiedCreds } from "@controller/admin/helper/types/jwt.types.js";
+import type { GetZonalRegistrationsQuerySchemaType } from "@schemas/admin/admin.schema.js";
+
+/**
+ * Escape special regex characters to prevent ReDoS / regex injection
+ */
+function escapeRegex(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
 
 /**
  * GET /admin/zonals/registrations
  * Get all zonal registrations/passes with details
  * 
- * Query params:
+ * Query params (validated by getZonalRegistrationsQuerySchema → req.validatedQuery):
  * - page: number (default 1)
  * - limit: number (default 20, max 50)
  * - collegeSlug: string (filter by college)
- * - passType: string (filter by type: SINGLE_EVENT, MULTI_EVENT)
- * - paymentStatus: string (filter by status: pending, completed, failed, refunded)
+ * - passType: single value or comma-separated list (SINGLE_EVENT, MULTI_EVENT)
+ * - paymentStatus: single value or comma-separated list (pending, completed, failed, refunded)
  * - search: string (search by email, name, kyId)
  * 
  * Requires: MASTER_ADMIN or MANAGER role
  */
 const getZonalRegistrations = catchAsync(
   async (
-    req: AdminRequestWithVerifiedCreds,
+    req: VerifiedRequest<
+      { query: GetZonalRegistrationsQuerySchemaType },
+      AdminRequestWithVerifiedCreds
+    >,
     res: Response,
     _next: NextFunction,
   ): Promise<void> => {
-    const page = Math.max(1, parseInt(req.query.page as string) || 1);
-    const limit = Math.min(50, Math.max(1, parseInt(req.query.limit as string) || 20));
-    const collegeSlug = (req.query.collegeSlug as string)?.trim() || "";
-    const passTypeParam = (req.query.passType as string)?.trim() || "";
-    const paymentStatusParam = (req.query.paymentStatus as string)?.trim() || "";
-    const search = (req.query.search as string)?.trim() || "";
+    const {
+      page,
+      limit,
+      collegeSlug: collegeSlugParam,
+      passType: passTypes,
+      paymentStatus: statuses,
+      search: searchParam,
+    } = req.validatedQuery;
+    const collegeSlug = collegeSlugParam?.trim() || "";
+    const search = searchParam?.trim() || "";
 
     // Build query
     const query: Record<string, unknown> = {};
@@ -39,33 +54,24 @@ const getZonalRegistrations = catchAsync(
       query.collegeSlug = collegeSlug;
     }
     
-    // Filter by pass type - support comma-separated values for multi-select
-    if (passTypeParam) {
-      const passTypes = passTypeParam.split(",").map(t => t.trim()).filter(Boolean);
-      if (passTypes.length === 1) {
-        query["passes.passType"] = passTypes[0];
-      } else if (passTypes.length > 1) {
-        query["passes.passType"] = { $in: passTypes };
-      }
+    // Filter by pass type - multi-select (schema already split + validated CSV)
+    if (passTypes && passTypes.length > 0) {
+      query["passes.passType"] = passTypes.length === 1 ? passTypes[0] : { $in: passTypes };
     }
     
-    // Filter by payment status - support comma-separated values for multi-select
-    if (paymentStatusParam) {
-      const statuses = paymentStatusParam.split(",").map(s => s.trim()).filter(Boolean);
-      if (statuses.length === 1) {
-        query["passes.paymentStatus"] = statuses[0];
-      } else if (statuses.length > 1) {
-        query["passes.paymentStatus"] = { $in: statuses };
-      }
+    // Filter by payment status - multi-select (schema already split + validated CSV)
+    if (statuses && statuses.length > 0) {
+      query["passes.paymentStatus"] = statuses.length === 1 ? statuses[0] : { $in: statuses };
     }
 
-    // Search by user snapshot fields
+    // Search by user snapshot fields (escaped to prevent regex injection)
     if (search) {
+      const safeSearch = escapeRegex(search);
       query.$or = [
-        { "userSnapshot.email": { $regex: search, $options: "i" } },
-        { "userSnapshot.name": { $regex: search, $options: "i" } },
-        { "userSnapshot.kyId": { $regex: search, $options: "i" } },
-        { "userSnapshot.phone": { $regex: search, $options: "i" } },
+        { "userSnapshot.email": { $regex: safeSearch, $options: "i" } },
+        { "userSnapshot.name": { $regex: safeSearch, $options: "i" } },
+        { "userSnapshot.kyId": { $regex: safeSearch, $options: "i" } },
+        { "userSnapshot.phone": { $regex: safeSearch, $options: "i" } },
       ];
     }
 

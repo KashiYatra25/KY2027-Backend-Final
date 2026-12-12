@@ -78,6 +78,62 @@ export const createManualPaymentRequest = catchAsync(
       return;
     }
 
+    // ─────────────────────────────────────────────────────────────────
+    // Do not trust client-supplied user objects:
+    // 1. Dedupe by userId
+    // 2. Load users from Postgres by id
+    // 3. Reject any that don't exist, are suspended, or whose kyId/email
+    //    don't match the DB
+    // 4. Store DB values only
+    // ─────────────────────────────────────────────────────────────────
+    const dedupedUsers = [...new Map(users.map((u) => [u.userId, u])).values()];
+    const dedupedIds = dedupedUsers.map((u) => u.userId);
+
+    const dbUsers = await prisma.user.findMany({
+      where: { id: { in: dedupedIds } },
+      select: { id: true, kyId: true, email: true, isSuspended: true },
+    });
+    const dbUserMap = new Map(dbUsers.map((u) => [u.id, u]));
+
+    const invalidUsers: Array<{ userId: string; kyId: string; email: string; reason: string }> = [];
+    const verifiedUsers: ManualPaymentUser[] = [];
+
+    for (const clientUser of dedupedUsers) {
+      const dbUser = dbUserMap.get(clientUser.userId);
+
+      if (!dbUser) {
+        invalidUsers.push({ ...clientUser, reason: "User not found" });
+        continue;
+      }
+      if (dbUser.isSuspended) {
+        invalidUsers.push({ ...clientUser, reason: "User is suspended" });
+        continue;
+      }
+      if (
+        !dbUser.kyId ||
+        dbUser.kyId !== clientUser.kyId ||
+        dbUser.email.toLowerCase() !== clientUser.email.toLowerCase()
+      ) {
+        invalidUsers.push({ ...clientUser, reason: "kyId/email does not match user record" });
+        continue;
+      }
+
+      verifiedUsers.push({ userId: dbUser.id, kyId: dbUser.kyId, email: dbUser.email });
+    }
+
+    if (invalidUsers.length > 0) {
+      logger.warn({
+        msg: "Manual payment request rejected - invalid users",
+        requestedBy: adminEmail,
+        invalidCount: invalidUsers.length,
+      });
+      new BadRequest().handleResponse(res, {
+        info: "Some users are invalid. Fix or remove them and try again.",
+        invalidUsers,
+      });
+      return;
+    }
+
     // Generate unique request ID
     const requestId = `MPR-${Date.now()}-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
 
@@ -87,8 +143,8 @@ export const createManualPaymentRequest = catchAsync(
       requestedBy: adminEmail,
       requestedByName: adminName,
       requestedByRole: adminRole,
-      users,
-      numberOfPasses: users.length,
+      users: verifiedUsers,
+      numberOfPasses: verifiedUsers.length,
       passType,
       collegeSlug: isZonal ? collegeSlug : null,
       paymentMethod,
@@ -101,7 +157,7 @@ export const createManualPaymentRequest = catchAsync(
       msg: "Manual payment request created",
       requestId,
       requestedBy: adminEmail,
-      numberOfPasses: users.length,
+      numberOfPasses: verifiedUsers.length,
       passType,
       amount,
     });

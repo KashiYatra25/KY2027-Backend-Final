@@ -70,10 +70,20 @@ const CONTACT_RATE_LIMIT_MAX = 5;
 
 /**
  * Admin actions - moderate limit
- * 30 requests per minute per user
+ * 120 requests per minute per IP (admin routes run before req.user is set,
+ * so the user-based limiter falls back to IP). Raised from 30 because all
+ * admins behind one campus NAT share a single IP.
  */
 const ADMIN_RATE_LIMIT_WINDOW = 60; // 1 minute
-const ADMIN_RATE_LIMIT_MAX = 30;
+const ADMIN_RATE_LIMIT_MAX = 120;
+
+/**
+ * Admin credential endpoints (login, forgot/reset password, onboarding)
+ * Strict to prevent credential stuffing / brute force
+ * 10 requests per minute per IP
+ */
+const ADMIN_AUTH_RATE_LIMIT_WINDOW = 60; // 1 minute
+const ADMIN_AUTH_RATE_LIMIT_MAX = 10;
 
 /**
  * Public GET endpoints - lenient
@@ -134,6 +144,8 @@ export {
   CONTACT_RATE_LIMIT_MAX,
   ADMIN_RATE_LIMIT_WINDOW,
   ADMIN_RATE_LIMIT_MAX,
+  ADMIN_AUTH_RATE_LIMIT_WINDOW,
+  ADMIN_AUTH_RATE_LIMIT_MAX,
   PUBLIC_RATE_LIMIT_WINDOW,
   PUBLIC_RATE_LIMIT_MAX,
   SEARCH_RATE_LIMIT_WINDOW,

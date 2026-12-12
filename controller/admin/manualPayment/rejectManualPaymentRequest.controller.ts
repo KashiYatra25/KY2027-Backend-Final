@@ -8,6 +8,7 @@ import { queueManualPaymentRequestStatusEmail } from "@services/queue/emailQueue
 import { env } from "@lib/env/environment.js";
 import { logger } from "@logger/logger.js";
 import type { AdminRequestWithVerifiedCreds } from "@controller/admin/helper/types/jwt.types.js";
+import { findManualPaymentRequestor } from "./requestorLookup.helper.js";
 import type {
   RejectManualPaymentRequestSchemaType,
   ManualPaymentRequestIdParamRequestSchemaType,
@@ -59,54 +60,57 @@ export const rejectManualPaymentRequest = catchAsync(
       ? `${adminUser.firstName}${adminUser.lastName ? ` ${adminUser.lastName}` : ""}` 
       : null;
 
-    // Find the request
-    const request = await ManualPaymentRequestModel.findOne({ requestId });
-
-    if (!request) {
-      new NotFound().handleResponse(res, {
-        info: "Manual payment request not found",
-      });
-      return;
-    }
-
-    if (request.status !== "PENDING") {
-      new BadRequest().handleResponse(res, {
-        info: `Request is already ${request.status.toLowerCase()}`,
-      });
-      return;
-    }
-
-    // Update request status
-    await ManualPaymentRequestModel.updateOne(
-      { requestId },
+    // ─────────────────────────────────────────────────────────────────
+    // Atomically claim the request: only one concurrent approve/reject
+    // can flip PENDING → REJECTED.
+    // ─────────────────────────────────────────────────────────────────
+    const processedAt = new Date();
+    const request = await ManualPaymentRequestModel.findOneAndUpdate(
+      { requestId, status: "PENDING" },
       {
         $set: {
           status: "REJECTED",
           processedBy: adminEmail,
           processedByName: adminName,
           processedByRole: adminRole,
-          processedAt: new Date(),
+          processedAt,
           processNote: reason.trim(),
         },
       },
+      { new: true },
     );
+
+    if (!request) {
+      const existing = await ManualPaymentRequestModel.findOne({ requestId })
+        .select("status")
+        .lean();
+
+      if (!existing) {
+        new NotFound().handleResponse(res, {
+          info: "Manual payment request not found",
+        });
+        return;
+      }
+
+      new BadRequest().handleResponse(res, {
+        info: `Request is already ${String(existing.status).toLowerCase()}`,
+      });
+      return;
+    }
 
     // Get requestor's info to send email notification
     try {
-      const requestorAdmin = await prisma.admin.findUnique({
-        where: { id: request.requestedBy },
-        include: { user: { select: { email: true, firstName: true, lastName: true } } },
-      });
+      const requestor = await findManualPaymentRequestor(request.requestedBy);
 
-      if (requestorAdmin?.user) {
-        const { firstName, lastName, email } = requestorAdmin.user;
+      if (requestor) {
+        const { firstName, lastName, email } = requestor;
         const requestorName = firstName 
           ? `${firstName} ${lastName ?? ""}`.trim()
           : email.split("@")[0] ?? "User";
 
         await queueManualPaymentRequestStatusEmail({
           requestorName,
-          requestorEmail: requestorAdmin.user.email,
+          requestorEmail: email,
           requestId,
           status: "REJECTED",
           passType: PASS_TYPE_NAMES[request.passType] || request.passType,
@@ -138,7 +142,7 @@ export const rejectManualPaymentRequest = catchAsync(
       request: {
         requestId,
         status: "REJECTED",
-        processedAt: new Date().toISOString(),
+        processedAt: processedAt.toISOString(),
         processNote: reason.trim(),
       },
     });

@@ -16,10 +16,11 @@ export const validateReferralId = catchAsync(
     res: Response,
     next: NextFunction,
   ): Promise<void> => {
-    const { referralId } = req.validatedParams;
+    // Exact, case-sensitive lookup (base62). Same lookup as applyReferral.
+    const referralId = req.validatedParams.referralId.trim();
 
     const caProfile = await prisma.caProfile.findUnique({
-      where: { referralId: referralId.toUpperCase() },
+      where: { referralId },
       select: {
         id: true,
         user: {

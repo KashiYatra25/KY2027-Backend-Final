@@ -1,7 +1,11 @@
 import type { Response, NextFunction } from "express";
 import { catchAsync } from "zodex-axon/core";
 import { OkResponseStrategy } from "zodex-axon/responses";
-import { PurchaseModel } from "@root/databaseManagers/mongoose/index.js";
+import {
+  PurchaseModel,
+  ZonalUserCollegeModel,
+  MAIN_FEST_PURCHASE_FILTER,
+} from "@root/databaseManagers/mongoose/index.js";
 import type { AdminRequestWithVerifiedCreds } from "@controller/admin/helper/types/jwt.types.js";
 
 // ═══════════════════════════════════════════════════════════════════
@@ -35,7 +39,12 @@ const getRevenueAnalytics = catchAsync(
     since.setDate(since.getDate() - (days - 1));
     since.setHours(0, 0, 0, 0);
 
-    const earningMatch = { status: { $in: [...EARNING_STATUSES] } };
+    // Main fest only: zonal purchases are excluded and reported separately
+    // below (from ZonalUserCollege, which covers webhook AND manual zonal passes).
+    const earningMatch = {
+      status: { $in: [...EARNING_STATUSES] },
+      ...MAIN_FEST_PURCHASE_FILTER,
+    };
 
     // ─── Headline totals ─────────────────────────────────────────────
     const totalsAgg = await PurchaseModel.aggregate<{
@@ -116,6 +125,23 @@ const getRevenueAnalytics = catchAsync(
       count: p.count,
     }));
 
+    // ─── Zonals (separate from main fest) ────────────────────────────
+    const zonalAgg = await ZonalUserCollegeModel.aggregate<{
+      _id: null;
+      totalRevenue: number;
+      totalPasses: number;
+    }>([
+      { $unwind: "$passes" },
+      { $match: { "passes.paymentStatus": "completed" } },
+      {
+        $group: {
+          _id: null,
+          totalRevenue: { $sum: "$passes.amount" },
+          totalPasses: { $sum: 1 },
+        },
+      },
+    ]);
+
     new OkResponseStrategy().handleResponse(res, {
       info: "Revenue analytics fetched successfully",
       rangeDays: days,
@@ -127,6 +153,10 @@ const getRevenueAnalytics = catchAsync(
       },
       revenueByDate,
       revenueByPass,
+      zonals: {
+        totalRevenue: zonalAgg[0]?.totalRevenue ?? 0,
+        totalPasses: zonalAgg[0]?.totalPasses ?? 0,
+      },
     });
   },
 );

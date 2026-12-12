@@ -37,6 +37,8 @@ export {
 export {
   PurchaseModel,
   PurchaseSchema,
+  MAIN_FEST_PURCHASE_FILTER,
+  ZONAL_PURCHASE_PASS_TYPE_REGEX,
   type PurchaseDoc,
   type PurchaseSchemaType,
 } from "./purchase/purchase.model.js";

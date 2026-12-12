@@ -20,7 +20,7 @@ import type { ResetPasswordRequestSchemaType } from "@schemas/admin/forgotPasswo
 // 2. Verify user is an admin
 // 3. Find valid token for this user (hashed comparison)
 // 4. Verify new password is different from old password
-// 5. Hash and update password
+// 5. Hash and update password, revoke all admin sessions
 // 6. Delete used token
 // 7. Return success
 //
@@ -149,6 +149,9 @@ export const resetPassword = catchAsync(
       where: { id: adminId },
       data: { password: hashedNewPassword },
     });
+
+    // Invalidate all existing admin sessions (refresh tokens) for this user
+    await revokeAdminRefreshTokens(userId);
 
     // ─────────────────────────────────────────────────────────────────
     // Step 6: Delete used token (one-time use)

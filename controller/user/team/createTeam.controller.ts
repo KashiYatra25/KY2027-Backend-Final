@@ -30,9 +30,22 @@ const createTeam = catchAsync(
     next: NextFunction,
   ): Promise<void> => {
     const { id: creatorId } = req.user;
-    const { name, members: memberIds } = req.validatedData;
+    const { name } = req.validatedData;
 
-    // 1. Check team name is unique
+    // Dedupe member ids and drop the creator if passed as a member
+    // (creator is always added automatically).
+    const memberIds = [...new Set(req.validatedData.members)].filter((id) => id !== creatorId);
+
+    if (memberIds.length === 0) {
+      return next(
+        new BadRequest().handleResponse(res, {
+          info: "Team must have at least 1 other member",
+        }),
+      );
+    }
+
+    // 1. Check team name is unique (fast path; the unique index is the
+    //    source of truth and is handled on create below)
     const existingTeam = await TeamModel.findOne({ name });
     if (existingTeam) {
       return next(
@@ -42,16 +55,7 @@ const createTeam = catchAsync(
       );
     }
 
-    // 2. Creator cannot be in members list
-    if (memberIds.includes(creatorId)) {
-      return next(
-        new BadRequest().handleResponse(res, {
-          info: "You cannot add yourself as a member - you are already the creator",
-        }),
-      );
-    }
-
-    // 3. Check all members exist
+    // 2. Check all members exist
     const allMemberIds = [creatorId, ...memberIds];
     const foundUsers = await prisma.user.findMany({
       where: { id: { in: allMemberIds } },
@@ -95,16 +99,35 @@ const createTeam = catchAsync(
     // 6. Create team
     const teamId = `TEAM-${randomUUID().slice(0, 8).toUpperCase()}`;
 
-    const team = await TeamModel.create({
-      teamId,
-      name,
-      createdBy: creatorId,
-      members: allMemberIds.map((userId) => ({
-        userId,
-        status: "accepted", // No invites - all auto-accepted
-        respondedAt: new Date(),
-      })),
-    });
+    let team;
+    try {
+      team = await TeamModel.create({
+        teamId,
+        name,
+        createdBy: creatorId,
+        members: allMemberIds.map((userId) => ({
+          userId,
+          status: "accepted", // No invites - all auto-accepted
+          respondedAt: new Date(),
+        })),
+      });
+    } catch (error) {
+      // Concurrent create with the same name hits the unique index on `name`
+      const dupErr = error as { code?: unknown; keyPattern?: Record<string, unknown> };
+      if (
+        typeof error === "object" &&
+        error !== null &&
+        dupErr.code === 11000 &&
+        (!dupErr.keyPattern || "name" in dupErr.keyPattern)
+      ) {
+        return next(
+          new BadRequest().handleResponse(res, {
+            info: "Team name already taken",
+          }),
+        );
+      }
+      throw error;
+    }
 
     new OkResponseStrategy().handleResponse(res, {
       info: "Team created successfully",

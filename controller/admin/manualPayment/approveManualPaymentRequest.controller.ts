@@ -14,6 +14,7 @@ import { invalidateProfileCache } from "@services/redis/entityCache.service.js";
 import { env } from "@lib/env/environment.js";
 import { logger } from "@logger/logger.js";
 import type { AdminRequestWithVerifiedCreds } from "@controller/admin/helper/types/jwt.types.js";
+import { findManualPaymentRequestor } from "./requestorLookup.helper.js";
 import type {
   ApproveManualPaymentRequestSchemaType,
   ManualPaymentRequestIdParamRequestSchemaType,
@@ -66,19 +67,40 @@ export const approveManualPaymentRequest = catchAsync(
       ? `${adminUser.firstName}${adminUser.lastName ? ` ${adminUser.lastName}` : ""}` 
       : null;
 
-    // Find the request
-    const request = await ManualPaymentRequestModel.findOne({ requestId });
+    // ─────────────────────────────────────────────────────────────────
+    // Atomically claim the request: only one concurrent approve/reject
+    // can flip PENDING → APPROVED. Only the winner processes users.
+    // ─────────────────────────────────────────────────────────────────
+    const processedAt = new Date();
+    const request = await ManualPaymentRequestModel.findOneAndUpdate(
+      { requestId, status: "PENDING" },
+      {
+        $set: {
+          status: "APPROVED",
+          processedBy: adminEmail,
+          processedByName: adminName,
+          processedByRole: adminRole,
+          processedAt,
+          processNote: note || null,
+        },
+      },
+      { new: true },
+    );
 
     if (!request) {
-      new NotFound().handleResponse(res, {
-        info: "Manual payment request not found",
-      });
-      return;
-    }
+      const existing = await ManualPaymentRequestModel.findOne({ requestId })
+        .select("status")
+        .lean();
 
-    if (request.status !== "PENDING") {
+      if (!existing) {
+        new NotFound().handleResponse(res, {
+          info: "Manual payment request not found",
+        });
+        return;
+      }
+
       new BadRequest().handleResponse(res, {
-        info: `Request is already ${request.status.toLowerCase()}`,
+        info: `Request is already ${String(existing.status).toLowerCase()}`,
       });
       return;
     }
@@ -136,13 +158,11 @@ export const approveManualPaymentRequest = catchAsync(
             });
           });
           
-          // Also update user's isPaidUser status for zonal passes
-          await prisma.user.update({
-            where: { id: user.userId },
-            data: { isPaidUser: true },
-          });
-          
-          // Invalidate cached profile so user sees updated isPaidUser status
+          // NOTE: Zonal passes must NOT set isPaidUser. isPaidUser grants
+          // access to main Kashiyatra fest events; a zonal pass only grants
+          // access to that college's zonal events (via ZonalUserCollege).
+
+          // Invalidate cached profile so the new zonal pass shows up
           await invalidateProfileCache(user.userId);
         } else {
           // Create main festival purchase
@@ -206,37 +226,20 @@ export const approveManualPaymentRequest = catchAsync(
       }
     }
 
-    // Update request status
-    await ManualPaymentRequestModel.updateOne(
-      { requestId },
-      {
-        $set: {
-          status: "APPROVED",
-          processedBy: adminEmail,
-          processedByName: adminName,
-          processedByRole: adminRole,
-          processedAt: new Date(),
-          processNote: note || null,
-        },
-      },
-    );
-
     // Get requestor's info to send email notification
+    // (request status was already set atomically when claiming above)
     try {
-      const requestorAdmin = await prisma.admin.findUnique({
-        where: { id: request.requestedBy },
-        include: { user: { select: { email: true, firstName: true, lastName: true } } },
-      });
+      const requestor = await findManualPaymentRequestor(request.requestedBy);
 
-      if (requestorAdmin?.user) {
-        const { firstName, lastName, email } = requestorAdmin.user;
+      if (requestor) {
+        const { firstName, lastName, email } = requestor;
         const requestorName = firstName 
           ? `${firstName} ${lastName ?? ""}`.trim()
           : email.split("@")[0] ?? "User";
 
         await queueManualPaymentRequestStatusEmail({
           requestorName,
-          requestorEmail: requestorAdmin.user.email,
+          requestorEmail: email,
           requestId,
           status: "APPROVED",
           passType: PASS_TYPE_NAMES[request.passType] || request.passType,
@@ -269,7 +272,7 @@ export const approveManualPaymentRequest = catchAsync(
       request: {
         requestId,
         status: "APPROVED",
-        processedAt: new Date().toISOString(),
+        processedAt: processedAt.toISOString(),
         processNote: note || null,
       },
       summary: {

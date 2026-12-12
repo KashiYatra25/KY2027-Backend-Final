@@ -47,9 +47,18 @@ export const venueIdParamRequestSchema = z.object({
 // FEST DAY SCHEMAS
 // ═══════════════════════════════════════════════════════════════════
 
+// Fest-day `date`: accepts a full ISO datetime ("2027-01-14T00:00:00.000Z",
+// offsets allowed) OR a plain date ("2027-01-14", what the admin dashboard
+// date picker sends). Stays a string; Mongoose casts it to Date on write
+// (plain dates become UTC midnight).
+const festDayDateSchema = z.union(
+  [z.iso.datetime({ offset: true }), z.iso.date()],
+  { message: "Invalid date format (expected YYYY-MM-DD or ISO datetime)" },
+);
+
 export const createFestDayRequestSchema = z.object({
   dayNumber: z.number().int().min(1, "Day number must be at least 1"),
-  date: z.string().datetime({ message: "Invalid date format" }),
+  date: festDayDateSchema,
   displayDate: z.string().min(1, "Display date is required").max(20, "Display date too long"),
   name: z.string().max(50).optional(),
   active: z.boolean().default(true),
@@ -57,7 +66,7 @@ export const createFestDayRequestSchema = z.object({
 
 export const updateFestDayRequestSchema = z.object({
   dayNumber: z.number().int().min(1).optional(),
-  date: z.string().datetime().optional(),
+  date: festDayDateSchema.optional(),
   displayDate: z.string().min(1).max(20).optional(),
   name: z.string().max(50).nullable().optional(),
   active: z.boolean().optional(),

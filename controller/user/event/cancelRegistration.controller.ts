@@ -1,7 +1,7 @@
 import type { NextFunction, Response } from "express";
 import { catchAsync, type VerifiedRequest } from "zodex-axon/core";
 import { OkResponseStrategy } from "zodex-axon/responses";
-import { NotFound, BadRequest, ForbiddenErrorResponse } from "zodex-axon/errors";
+import { NotFound, BadRequest } from "zodex-axon/errors";
 import {
   EventRegistrationModel,
   TeamModel,
@@ -14,7 +14,8 @@ import type { EventSlugParamRequestSchemaType } from "@schemas/event/event.schem
  * Cancel a registration for an event
  * 
  * - Individual: User can cancel their own registration
- * - Team: Only team creator can cancel the team's registration
+ * - Team: Any accepted member of the team can cancel the team's registration
+ *   (members are added without consent, so each must be able to withdraw)
  */
 const cancelRegistration = catchAsync(
   async (
@@ -58,22 +59,36 @@ const cancelRegistration = catchAsync(
     }
 
     // 2. Check for team registration
-    // Get all teams where user is a member
+    // Get all teams where user is an accepted member
     const userTeams = await TeamModel.find({
-      "members.userId": userId,
+      members: { $elemMatch: { userId, status: "accepted" } },
     })
       .select("teamId createdBy")
       .lean();
 
     const userTeamIds = userTeams.map((t) => t.teamId);
 
-    // Find team registration for this event
+    // Find the ACTIVE team registration for this event (a user can have a
+    // cancelled registration via one team and an active one via another)
     registration = await EventRegistrationModel.findOne({
       eventSlug: slug,
       teamId: { $in: userTeamIds },
+      status: { $ne: "cancelled" },
     });
 
     if (!registration) {
+      const cancelledTeamReg = await EventRegistrationModel.exists({
+        eventSlug: slug,
+        teamId: { $in: userTeamIds },
+        status: "cancelled",
+      });
+      if (cancelledTeamReg) {
+        return next(
+          new BadRequest().handleResponse(res, {
+            info: "This registration is already cancelled",
+          }),
+        );
+      }
       return next(
         new NotFound().handleResponse(res, {
           info: "You are not registered for this event",
@@ -81,23 +96,10 @@ const cancelRegistration = catchAsync(
       );
     }
 
-    if (registration.status === "cancelled") {
-      return next(
-        new BadRequest().handleResponse(res, {
-          info: "This registration is already cancelled",
-        }),
-      );
-    }
-
-    // Only team creator can cancel team registration
-    const team = userTeams.find((t) => t.teamId === registration!.teamId);
-    if (team && team.createdBy !== userId) {
-      return next(
-        new ForbiddenErrorResponse().handleResponse(res, {
-          info: "Only the team creator can cancel the team registration",
-        }),
-      );
-    }
+    // Any accepted member of the team may cancel the team's registration.
+    // Members are currently added without an invite/consent step, so a
+    // member who was added must be able to withdraw the team themselves.
+    // (userTeams is already filtered to teams where the user is accepted.)
 
     // Cancel the team registration
     registration.status = "cancelled";

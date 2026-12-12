@@ -6,7 +6,10 @@ import {
   registerForZonalEvent,
   cancelZonalEventRegistration,
 } from "@root/controller/user/zonals/index.js";
-import { userRoutesRESTProtectMiddleware } from "@root/middleware/user/protect/index.js";
+import {
+  userRoutesRESTProtectMiddleware,
+  checkUserAccountStatusMiddleware,
+} from "@root/middleware/user/protect/index.js";
 import { checkZonalEventRegistrationEligibilityMiddleware } from "@root/middleware/user/zonals/checkZonalEventRegistrationEligibility.middleware.js";
 import {
   publicReadRateLimiterMiddleware,
@@ -29,21 +32,26 @@ zonalsRouter.get("/colleges", publicReadRateLimiterMiddleware, getZonalColleges)
 
 // ─────────────────────────────────────────────────────────────────────
 // PROTECTED ROUTES (require auth)
+// Order: auth -> account status (block suspended) -> rate limiter.
+// Auth runs first so user-based limiters key on req.user.id instead of
+// the (often shared campus) client IP.
 // ─────────────────────────────────────────────────────────────────────
 
 // Get user's zonal passes
 zonalsRouter.get(
   "/my-passes",
-  publicReadRateLimiterMiddleware,
   userRoutesRESTProtectMiddleware,
+  checkUserAccountStatusMiddleware,
+  publicReadRateLimiterMiddleware,
   getMyZonalPasses
 );
 
 // Register for a zonal event (with eligibility check)
 zonalsRouter.post(
   "/:collegeSlug/events/:eventSlug/register",
-  eventRegistrationRateLimiterMiddleware,
   userRoutesRESTProtectMiddleware,
+  checkUserAccountStatusMiddleware,
+  eventRegistrationRateLimiterMiddleware,
   RequestGuardMiddleware({ params: zonalEventParamsRequestSchema }),
   checkZonalEventRegistrationEligibilityMiddleware,
   registerForZonalEvent
@@ -52,8 +60,9 @@ zonalsRouter.post(
 // Cancel zonal event registration
 zonalsRouter.delete(
   "/:collegeSlug/events/:eventSlug/registration",
-  eventRegistrationRateLimiterMiddleware,
   userRoutesRESTProtectMiddleware,
+  checkUserAccountStatusMiddleware,
+  eventRegistrationRateLimiterMiddleware,
   RequestGuardMiddleware({ params: zonalEventParamsRequestSchema }),
   cancelZonalEventRegistration
 );

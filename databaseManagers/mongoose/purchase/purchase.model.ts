@@ -263,3 +263,18 @@ export type PurchaseSchemaType = InferSchemaType<typeof PurchaseSchema> & {
 export type PurchaseDoc = HydratedDocument<PurchaseSchemaType>;
 
 export const PurchaseModel = connInstance.getModel<PurchaseDoc>("Purchase", PurchaseSchema);
+
+// ═══════════════════════════════════════════════════════════════════
+// MAIN FEST vs ZONALS
+// The zonals KonfHub webhook also writes Purchase records (for the user's
+// purchase history). Their passType always starts with "Zonals "
+// (e.g. "Zonals RGIPT - Single Event"). Zonal passes must NOT grant main
+// fest access (isPaidUser) and must NOT count towards main fest revenue,
+// so main-fest queries should be scoped with MAIN_FEST_PURCHASE_FILTER.
+// ═══════════════════════════════════════════════════════════════════
+
+export const ZONAL_PURCHASE_PASS_TYPE_REGEX = /^Zonals /;
+
+export const MAIN_FEST_PURCHASE_FILTER = {
+  passType: { $not: ZONAL_PURCHASE_PASS_TYPE_REGEX },
+};

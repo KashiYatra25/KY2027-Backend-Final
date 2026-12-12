@@ -55,7 +55,10 @@ import {
   deleteScheduleEntry,
   bulkCreateScheduleEntries,
 } from "@controller/admin/schedule/index.js";
-import { adminRateLimiterMiddleware } from "@middleware/limiters/index.js";
+import {
+  adminRateLimiterMiddleware,
+  adminAuthRateLimiterMiddleware,
+} from "@middleware/limiters/index.js";
 import { adminRoutesRESTProtectMiddleware } from "@middleware/admin/protect/adminRoutesRESTProtect.middleware.js";
 import { checkAdminAccountStatusMiddleware } from "@middleware/admin/protect/checkAdminAccountStatus.middleware.js";
 import { adminRoleCheckerMiddleware } from "@middleware/admin/protect/adminRoleChecker.middleware.js";
@@ -122,7 +125,7 @@ adminRouter.get("/get-session", getAdminSession);
  */
 adminRouter.post(
   "/login",
-  adminRateLimiterMiddleware,
+  adminAuthRateLimiterMiddleware,
   RequestGuardMiddleware({ body: adminLoginRequestSchema }),
   adminLogin,
 );
@@ -151,7 +154,7 @@ adminRouter.post(
  */
 adminRouter.post(
   "/confirm-onboarding",
-  adminRateLimiterMiddleware,
+  adminAuthRateLimiterMiddleware,
   RequestGuardMiddleware({ body: adminOnboardingRequestSchema }),
   confirmAdminOnboarding,
 );
@@ -163,7 +166,7 @@ adminRouter.post(
  */
 adminRouter.post(
   "/forgot-password",
-  adminRateLimiterMiddleware,
+  adminAuthRateLimiterMiddleware,
   RequestGuardMiddleware({ body: forgotPasswordRequestSchema }),
   forgotPassword,
 );
@@ -175,7 +178,7 @@ adminRouter.post(
  */
 adminRouter.post(
   "/reset-password",
-  adminRateLimiterMiddleware,
+  adminAuthRateLimiterMiddleware,
   RequestGuardMiddleware({ body: resetPasswordRequestSchema }),
   resetPassword,
 );
@@ -238,8 +241,8 @@ adminRouter.get(
 
 /**
  * POST /toggle-user-paid-status
- * Toggle a user's isPaidUser status (true <-> false)
- * Body: { userId: string }
+ * Set or toggle a user's isPaidUser status
+ * Body: { userId: string, isPaidUser?: boolean } (omit isPaidUser to toggle)
  * Requires: MASTER_ADMIN role only
  */
 adminRouter.post(
@@ -300,13 +303,15 @@ adminRouter.post(
  * POST /demote-admin-to-user
  * Completely remove admin privileges and revert to regular user
  * Body: { targetEmail }
- * Deletes Admin record and changes role to USER
+ * Keeps the Admin record (FK/audit) but sets role to USER and scrambles
+ * the admin password; revokes all admin sessions
  * Cannot demote MASTER_ADMIN or yourself
- * Requires: MASTER_ADMIN role only
+ * MANAGER may only demote OPERATORs (enforced in controller)
+ * Requires: MASTER_ADMIN or MANAGER role
  */
 adminRouter.post(
   "/demote-admin-to-user",
-  adminRoleCheckerMiddleware("MASTER_ADMIN"),
+  adminRoleCheckerMiddleware("MASTER_ADMIN", "MANAGER"),
   RequestGuardMiddleware({ body: demoteAdminToUserRequestSchema }),
   demoteAdminToUser,
 );

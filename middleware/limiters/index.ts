@@ -20,6 +20,7 @@ export {
   globalRateLimiterMiddleware,
   authRateLimiterMiddleware,
   adminRateLimiterMiddleware,
+  adminAuthRateLimiterMiddleware,
   aadhaarRateLimiterMiddleware,
   caApplicationRateLimiterMiddleware,
   referralRateLimiterMiddleware,

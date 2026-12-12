@@ -192,12 +192,23 @@ export const createRateLimiter = (config: RateLimiterConfig): BaseRequestHandler
 /**
  * Create global rate limiter (applies to all routes)
  * Uses IP-based limiting
+ *
+ * @param options.skip - Optional predicate; when it returns true the request
+ *   bypasses the limiter entirely (not counted). Used for authenticated
+ *   machine-to-machine traffic such as payment webhooks.
  */
 export const createGlobalRateLimiter = (
   windowSeconds: number,
   maxRequests: number,
+  options?: { skip?: (req: Request) => boolean },
 ): BaseRequestHandler => {
+  const skip = options?.skip;
+
   return catchAsync(async (req: Request, res: Response, next: NextFunction) => {
+    if (skip && skip(req)) {
+      return next();
+    }
+
     const ip = getClientIp(req);
     const key = getGlobalRateLimitKey(ip);
 

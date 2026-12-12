@@ -12,6 +12,8 @@ import type { AdminAccountStatusChangeRequestSchemaType } from "@schemas/admin/a
 import type { AdminRequestWithVerifiedCreds } from "@controller/admin/helper/functions/index.js";
 import type { RoleLevel } from "@lib/prisma/index.js";
 import { queueAccountStatusChangeEmail } from "@services/queue/index.js";
+import { revokeAdminRefreshTokens } from "@services/redis/adminToken.service.js";
+import { invalidateProfileCache } from "@services/redis/entityCache.service.js";
 
 // ═══════════════════════════════════════════════════════════════════
 // CHANGE ACCOUNT STATUS (SUSPEND / REACTIVATE)
@@ -147,6 +149,15 @@ export const changeAccountStatus = catchAsync(
         },
       });
     });
+
+    // ─────────────────────────────────────────────────────────────────
+    // Revoke admin sessions on suspend and drop the cached profile
+    // (isSuspended is part of the cached profile)
+    // ─────────────────────────────────────────────────────────────────
+    if (action === "SUSPEND") {
+      await revokeAdminRefreshTokens(targetUser.id);
+    }
+    await invalidateProfileCache(targetUser.id);
 
     // ─────────────────────────────────────────────────────────────────
     // Send email notification

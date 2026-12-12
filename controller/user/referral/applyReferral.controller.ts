@@ -28,7 +28,8 @@ export const applyReferral = catchAsync(
     next: NextFunction,
   ): Promise<void> => {
     const { id: userId } = req.user;
-    const { referralId } = req.validatedData;
+    // Exact, case-sensitive lookup (base62, trim only). Same lookup as /ca/validate.
+    const referralId = req.validatedData.referralId.trim();
 
     // Check if user already has a referral applied OR is a CA themselves
     const user = await prisma.user.findUnique({
@@ -85,24 +86,41 @@ export const applyReferral = catchAsync(
       );
     }
 
-    // Apply referral and increment CA's count in a transaction
-    await prisma.$transaction([
-      // Update user with referral info
-      prisma.user.update({
-        where: { id: userId },
+    // Apply referral and increment CA's count in a transaction.
+    // Race-safe: the user row is only updated if referredByCaId is still null
+    // (conditional updateMany). The CA count is only incremented if that
+    // update actually changed exactly one row, so two concurrent requests
+    // can't both increment.
+    const applied = await prisma.$transaction(async (tx) => {
+      const { count } = await tx.user.updateMany({
+        where: { id: userId, referredByCaId: null },
         data: {
           referredByCaId: caProfile.id,
           referredAt: new Date(),
         },
-      }),
-      // Increment CA's referral count
-      prisma.caProfile.update({
+      });
+
+      if (count !== 1) {
+        return false;
+      }
+
+      await tx.caProfile.update({
         where: { id: caProfile.id },
         data: {
           numberOfReferrals: { increment: 1 },
         },
-      }),
-    ]);
+      });
+
+      return true;
+    });
+
+    if (!applied) {
+      return next(
+        new BadRequest().handleResponse(res, {
+          info: "You have already applied a referral code",
+        }),
+      );
+    }
 
     logger.info("Referral applied successfully", {
       userId,

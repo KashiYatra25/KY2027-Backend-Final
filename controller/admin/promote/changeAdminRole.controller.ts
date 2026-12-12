@@ -8,6 +8,8 @@ import {
   NotFound,
 } from "zodex-axon/errors";
 import { logger } from "@logger/logger.js";
+import { revokeAdminRefreshTokens } from "@services/redis/adminToken.service.js";
+import { invalidateProfileCache } from "@services/redis/entityCache.service.js";
 import type { ChangeAdminRoleRequestSchemaType } from "@schemas/admin/admin.schema.js";
 import type { AdminRequestWithVerifiedCreds } from "@controller/admin/helper/types/jwt.types.js";
 import type { RoleLevel } from "@lib/prisma/index.js";
@@ -92,8 +94,10 @@ export const changeAdminRole = catchAsync(
 
     // ─────────────────────────────────────────────────────────────────
     // Verify target is an admin
+    // An Admin row with role USER means a previously demoted admin,
+    // which is NOT an admin.
     // ─────────────────────────────────────────────────────────────────
-    if (!targetUser.admin) {
+    if (!targetUser.admin || !targetUser.role || targetUser.role.level === "USER") {
       return next(
         new BadRequest().handleResponse(res, {
           info: "User is not an admin. Use the invite endpoint to make them an admin first.",
@@ -101,15 +105,7 @@ export const changeAdminRole = catchAsync(
       );
     }
 
-    const currentRole = targetUser.role?.level;
-
-    if (!currentRole) {
-      return next(
-        new BadRequest().handleResponse(res, {
-          info: "Target user has no role assigned",
-        }),
-      );
-    }
+    const currentRole = targetUser.role.level;
 
     // ─────────────────────────────────────────────────────────────────
     // Cannot change MASTER_ADMIN's role
@@ -166,9 +162,16 @@ export const changeAdminRole = catchAsync(
     // Update the role
     // ─────────────────────────────────────────────────────────────────
     await prisma.role.update({
-      where: { id: targetUser.role!.id },
+      where: { id: targetUser.role.id },
       data: { level: newRole },
     });
+
+    // ─────────────────────────────────────────────────────────────────
+    // Revoke existing sessions: their tokens carry the old role, so the
+    // admin must log in again to receive tokens with the new role.
+    // ─────────────────────────────────────────────────────────────────
+    await revokeAdminRefreshTokens(targetUser.id);
+    await invalidateProfileCache(targetUser.id);
 
     logger.info("Admin role changed", {
       targetUserId: targetUser.id,

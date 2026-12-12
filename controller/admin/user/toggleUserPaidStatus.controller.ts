@@ -18,18 +18,26 @@ import type { AdminRequestWithVerifiedCreds } from "@controller/admin/helper/typ
 // - VIP/sponsor accounts
 // - Revoking paid status if needed
 //
-// Body: { userId: string }
-// Toggles: isPaidUser true <-> false
+// Body: { userId: string, isPaidUser?: boolean }
+// - isPaidUser provided: sets exactly that value
+// - isPaidUser omitted:  toggles isPaidUser true <-> false
 // Also invalidates user's myAccount cache so they see the update.
 // ═══════════════════════════════════════════════════════════════════
 
 export const toggleUserPaidStatus = catchAsync(
   async (req: AdminRequestWithVerifiedCreds, res: Response) => {
-    const { userId } = req.body as { userId?: string };
+    const { userId, isPaidUser } = (req.body ?? {}) as { userId?: unknown; isPaidUser?: unknown };
 
-    if (!userId || typeof userId !== "string" || userId.trim() === "") {
+    if (typeof userId !== "string" || userId.trim() === "" || userId.length > 100) {
       new BadRequest().handleResponse(res, {
-        info: "userId is required",
+        info: "userId is required and must be a non-empty string",
+      });
+      return;
+    }
+
+    if (isPaidUser !== undefined && typeof isPaidUser !== "boolean") {
+      new BadRequest().handleResponse(res, {
+        info: "isPaidUser must be a boolean if provided",
       });
       return;
     }
@@ -47,8 +55,8 @@ export const toggleUserPaidStatus = catchAsync(
       return;
     }
 
-    // Toggle isPaidUser status
-    const newStatus = !user.isPaidUser;
+    // Set the explicit value if provided, otherwise toggle (backward compatible)
+    const newStatus = typeof isPaidUser === "boolean" ? isPaidUser : !user.isPaidUser;
 
     const updatedUser = await prisma.user.update({
       where: { id: userId },

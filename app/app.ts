@@ -10,17 +10,31 @@ import { default as zonalsRouter } from "@api/zonals/zonals.routes.js";
 import { corsOptions } from "@constants/cors.options.js";
 import { env } from "@lib/env/environment.js";
 import { logger } from "@logger/logger.js";
-import { globalRateLimiterMiddleware } from "@root/middleware/limiters/index.js";
+import { createGlobalRateLimiter } from "@root/middleware/limiters/index.js";
+import {
+  GLOBAL_RATE_LIMIT_WINDOW,
+  GLOBAL_RATE_LIMIT_MAX,
+} from "@redis/ttls/ttl.constants.js";
 import { httpMetricsMiddleware } from "@root/middleware/httpMetrics.middleware.js";
 import { requestContextMiddleware } from "@root/middleware/requestContext.middleware.js";
 import cookieParser from "cookie-parser";
 import cors from "cors";
 
 import type { Application } from "express";
+import type { IncomingMessage } from "node:http";
 import express from "express";
 import helmet from "helmet";
 import morgan from "morgan";
 import { globalErrorHandler } from "@root/middleware/errorHandler.middleware.js";
+
+/**
+ * Replace the value of any `secret` query param with [REDACTED].
+ * e.g. /api/v1/payment/webhooks/konfhub?secret=abc&x=1
+ *   -> /api/v1/payment/webhooks/konfhub?secret=[REDACTED]&x=1
+ */
+function redactSecretQueryParam(url: string): string {
+  return url.replace(/([?&]secret=)[^&#]*/gi, "$1[REDACTED]");
+}
 
 const app: Application = express();
 
@@ -34,13 +48,31 @@ app.use(express.json({ limit: "1mb" }));
 app.use(express.urlencoded({ extended: true, limit: "1mb" }));
 app.use(requestContextMiddleware); // Generate requestId first
 app.use(httpMetricsMiddleware); // Must be after body parsing for GraphQL operation extraction
+
+// Redact the `secret` query param (KonfHub webhook secret) from request logs.
+// Overrides morgan's built-in :url token, so the "dev" format output is
+// otherwise unchanged.
+morgan.token("url", (req: IncomingMessage & { originalUrl?: string }) =>
+  redactSecretQueryParam(req.originalUrl || req.url || ""),
+);
 app.use(morgan("dev"));
 app.use(cookieParser());
 app.use(helmet());
 app.use(cors(corsOptions));
 
-// Global rate limiter - 100 requests/minute per IP across all endpoints
-app.use(globalRateLimiterMiddleware);
+// Global rate limiter - 100 requests/minute per IP across all endpoints.
+// KonfHub webhooks are exempt: they arrive from a small set of KonfHub IPs
+// in bursts, are authenticated by verifyKonfhubWebhookMiddleware, and a
+// dropped (429) webhook means a lost payment confirmation.
+const KONFHUB_WEBHOOK_PATHS = new Set([
+  `${env.BASE_API_ENDPOINT}/payment/webhooks/konfhub`,
+  `${env.BASE_API_ENDPOINT}/payment/webhooks/zonals`,
+]);
+app.use(
+  createGlobalRateLimiter(GLOBAL_RATE_LIMIT_WINDOW, GLOBAL_RATE_LIMIT_MAX, {
+    skip: (req) => KONFHUB_WEBHOOK_PATHS.has(req.path.replace(/\/+$/, "")),
+  }),
+);
 
 // Health check endpoint (no auth, no rate limit)
 app.get("/health", (_req, res) => {

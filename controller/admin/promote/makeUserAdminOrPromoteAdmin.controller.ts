@@ -8,6 +8,9 @@ import { logger } from "@logger/logger.js";
 import { queueAdminOnboardCredsEmail } from "@services/queue/index.js";
 import { env } from "@lib/env/environment.js";
 import { VerificationTokenModel } from "@lib/mongo/index.js";
+import { VALID_ADMIN_ROLES } from "@controller/admin/constants/roles.constants.js";
+import { revokeAdminRefreshTokens } from "@services/redis/adminToken.service.js";
+import { invalidateProfileCache } from "@services/redis/entityCache.service.js";
 import type { PromoteUserOrAdminRoleRequestSchemaType } from "@schemas/admin/admin.schema.js";
 import type { AdminRequestWithVerifiedCreds } from "@controller/admin/helper/types/jwt.types.js";
 
@@ -79,15 +82,23 @@ export const makeUserAdminOrPromoteAdmin = catchAsync(
       );
     }
 
-    // 5. Check if user is already an admin
-    if (targetUser.admin) {
+    // 5. Check if user is already an admin.
+    // An existing Admin row with role USER is a previously demoted admin
+    // (the row is kept for FK/audit reasons) and may be re-promoted.
+    const currentRole = targetUser.role?.level;
+    const isActiveAdmin =
+      !!targetUser.admin && !!currentRole && VALID_ADMIN_ROLES.includes(currentRole);
+
+    if (isActiveAdmin) {
       return next(
         new BadRequest().handleResponse(res, {
           info: "User is already an admin",
-          currentRole: targetUser.role?.level,
+          currentRole,
         }),
       );
     }
+
+    const existingAdminId = targetUser.admin?.id ?? null;
 
     // 6. Generate temporary password and login token
     const tempPassword = CryptoService.generateTempPassword();
@@ -95,7 +106,7 @@ export const makeUserAdminOrPromoteAdmin = catchAsync(
     const loginToken = CryptoService.generateRandomToken(32);
     const hashedLoginToken = await CryptoService.hash(loginToken);
 
-    // 7. Create admin record and update user role in transaction
+    // 7. Create (or reuse) admin record and update user role in transaction
     const { user, newAdmin } = await prisma.$transaction(async (tx) => {
       const user = await tx.user.update({
         where: { id: targetUser.id },
@@ -116,15 +127,26 @@ export const makeUserAdminOrPromoteAdmin = catchAsync(
         },
       });
 
-      const newAdmin = await tx.admin.create({
-        data: {
-          userId: user.id,
-          password: hashedPassword,
-        },
-      });
+      // Re-promotion of a demoted admin: reuse the existing Admin row and
+      // reset its password to the new temporary password.
+      const newAdmin = existingAdminId
+        ? await tx.admin.update({
+            where: { id: existingAdminId },
+            data: { password: hashedPassword },
+          })
+        : await tx.admin.create({
+            data: {
+              userId: user.id,
+              password: hashedPassword,
+            },
+          });
 
       return { user, newAdmin };
     });
+
+    // Drop any stale admin session and cached profile for this user
+    await revokeAdminRefreshTokens(targetUser.id);
+    await invalidateProfileCache(targetUser.id);
 
     // 8. Store login token in MongoDB (expires in 10 minutes)
     await VerificationTokenModel.create({

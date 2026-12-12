@@ -1,5 +1,5 @@
 import { prisma } from "@root/prisma";
-import { PurchaseModel } from "@root/databaseManagers/mongoose";
+import { PurchaseModel, MAIN_FEST_PURCHASE_FILTER } from "@root/databaseManagers/mongoose";
 import { logger } from "@root/lib/logger/logger";
 
 // ═══════════════════════════════════════════════════════════════════
@@ -37,10 +37,12 @@ async function reconcilePaidStatus(): Promise<ReconciliationResult> {
   };
 
   try {
-    // Step 1: Get all verified purchases with matched users
+    // Step 1: Get all verified MAIN FEST purchases with matched users.
+    // Zonal purchases are excluded: they must never grant isPaidUser.
     const verifiedPurchases = await PurchaseModel.find({
       userId: { $ne: "UNMATCHED", $exists: true },
       status: "VERIFIED",
+      ...MAIN_FEST_PURCHASE_FILTER,
     }).select("userId").lean();
 
     result.totalPurchases = verifiedPurchases.length;

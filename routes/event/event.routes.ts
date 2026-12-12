@@ -65,7 +65,7 @@ eventRouter.post(
 );
 
 // Cancel registration for event
-// Only the user (individual) or team creator (team) can cancel
+// The user (individual) or any accepted team member (team) can cancel
 eventRouter.delete(
   "/:slug/registration",
   eventRegistrationRateLimiterMiddleware,

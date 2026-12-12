@@ -17,8 +17,9 @@ export const changeAdminRoleRequestSchema = z.object({
 
 /**
  * Schema for demoting an admin back to a regular user.
- * Only MASTER_ADMIN can use this endpoint.
- * This completely removes admin privileges and deletes the admin record.
+ * MASTER_ADMIN can demote MANAGER/OPERATOR; MANAGER can demote OPERATOR.
+ * Sets role to USER and scrambles the admin password. The Admin record is
+ * kept (AccountSuspension audit rows reference it).
  */
 export const demoteAdminToUserRequestSchema = z.object({
   targetEmail: z.email("Invalid email address"),
@@ -57,9 +58,29 @@ export const getTeamsQuerySchema = z.object({
 });
 
 /**
+ * Query-param helper: accepts a single enum value OR a comma-separated
+ * list of enum values (e.g. "pending,confirmed"). Every item must be in
+ * the enum. Output is a de-duplicated array of enum values.
+ */
+const csvEnum = <const T extends readonly [string, ...string[]]>(values: T) =>
+  z
+    .string()
+    .max(200)
+    .transform((raw) => [
+      ...new Set(
+        raw
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean),
+      ),
+    ])
+    .pipe(z.array(z.enum(values)).min(1, "At least one value is required"));
+
+/**
  * Query-param schema for GET /admin/registrations.
  * Validates pagination and bounds all free-text filters so that
  * unvalidated input can never reach the MongoDB query unchecked.
+ * status / participationType accept a single value or a comma-separated list.
  */
 export const getRegistrationsQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
@@ -69,8 +90,8 @@ export const getRegistrationsQuerySchema = z.object({
     .max(100)
     .regex(/^[a-z0-9-]+$/, "eventSlug must be lowercase alphanumeric with hyphens")
     .optional(),
-  status: z.enum(["pending", "confirmed", "cancelled", "waitlisted"]).optional(),
-  participationType: z.enum(["individual", "duo", "team"]).optional(),
+  status: csvEnum(["pending", "confirmed", "cancelled", "waitlisted"]).optional(),
+  participationType: csvEnum(["individual", "duo", "team"]).optional(),
   search: z.string().max(100).optional(),
 });
 
@@ -83,6 +104,7 @@ export type AdminLoginRequestSchemaType = z.infer<typeof adminLoginRequestSchema
 /**
  * Query-param schema for GET /admin/zonals/registrations.
  * Validates pagination and bounds all free-text filters.
+ * passType / paymentStatus accept a single value or a comma-separated list.
  */
 export const getZonalRegistrationsQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
@@ -92,8 +114,8 @@ export const getZonalRegistrationsQuerySchema = z.object({
     .max(100)
     .regex(/^[a-z0-9-]+$/, "collegeSlug must be lowercase alphanumeric with hyphens")
     .optional(),
-  passType: z.enum(["SINGLE_EVENT", "MULTI_EVENT"]).optional(),
-  paymentStatus: z.enum(["pending", "completed", "failed", "refunded"]).optional(),
+  passType: csvEnum(["SINGLE_EVENT", "MULTI_EVENT"]).optional(),
+  paymentStatus: csvEnum(["pending", "completed", "failed", "refunded"]).optional(),
   search: z.string().max(100).optional(),
 });
 

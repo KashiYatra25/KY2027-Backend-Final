@@ -9,6 +9,7 @@ import type { CaApplicationStatusUpdateRequestSchemaType } from "@schemas/admin/
 import { referralIdService } from "@root/services/referral/index.js";
 import { queueCaApplicationStatusEmail } from "@root/services/queue/index.js";
 import { env } from "@lib/env/environment.js";
+import { invalidateProfileCache } from "@services/redis/entityCache.service.js";
 
 // ═══════════════════════════════════════════════════════════════════
 // UPDATE CA APPLICATION STATUS
@@ -125,6 +126,9 @@ export const updateCaApplicationStatus = catchAsync(
         });
       });
 
+      // CA status is part of the cached profile (isCa)
+      await invalidateProfileCache(application.userId);
+
       // Queue rejection email
       await queueCaApplicationStatusEmail({
         userName,
@@ -212,6 +216,9 @@ export const updateCaApplicationStatus = catchAsync(
 
         return { caProfile };
       });
+
+      // CA status is part of the cached profile (isCa)
+      await invalidateProfileCache(application.userId);
 
       // Queue approval email
       await queueCaApplicationStatusEmail({

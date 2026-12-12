@@ -8,6 +8,7 @@ import {
   ADMIN_REFRESH_TOKEN_COOKIE_NAME,
 } from "@controller/admin/constants/cookie.constants.js";
 import { VALID_ADMIN_ROLES } from "@controller/admin/constants/roles.constants.js";
+import { isAdminRefreshJtiValid } from "@services/redis/adminToken.service.js";
 
 // ═══════════════════════════════════════════════════════════════════
 // GET ADMIN SESSION
@@ -63,6 +64,26 @@ export const getAdminSession = catchAsync(
         info: "Session expired",
         session: null,
         userExists: true, // User existed (had JWT), just expired
+      });
+      return;
+    }
+
+    // ─────────────────────────────────────────────────────────────────
+    // Case 2b: JWT signature valid but the session was revoked
+    // (logout, password change/reset, demotion, suspension, rotation).
+    // Treat like an expired session so the frontend shows the password
+    // form instead of bouncing between /login and / with a dead cookie.
+    // ─────────────────────────────────────────────────────────────────
+    const isJtiValid = await isAdminRefreshJtiValid(decoded.userId, decoded.jti);
+
+    if (!isJtiValid) {
+      logger.debug("getAdminSession - refresh token revoked", {
+        userId: decoded.userId,
+      });
+      new OkResponseStrategy().handleResponse(res, {
+        info: "Session expired",
+        session: null,
+        userExists: true,
       });
       return;
     }

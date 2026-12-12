@@ -10,8 +10,11 @@ import {
 } from "@controller/admin/helper/functions/index.js";
 import {
   isAdminRefreshJtiValid,
+  revokeAdminRefreshTokens,
   storeAdminRefreshJti,
 } from "@services/redis/adminToken.service.js";
+import { prisma } from "@root/prisma.js";
+import { VALID_ADMIN_ROLES } from "@controller/admin/constants/roles.constants.js";
 import {
   ADMIN_REFRESH_TOKEN_COOKIE_NAME,
   ADMIN_COOKIE_PATH,
@@ -31,10 +34,11 @@ import {
 //
 // Flow:
 // 1. Extract refresh token from HttpOnly cookie
-// 2. Verify refresh token is valid (signature, expiry)
-// 3. Generate new access token AND new refresh token
-// 4. Set new refresh token cookie (with remaining TTL from original)
-// 5. Return new access token in response body
+// 2. Verify refresh token is valid (signature, expiry, Redis JTI)
+// 3. Re-read role / admin record / suspension from Postgres
+// 4. Generate new access token AND new refresh token (from DB values)
+// 5. Set new refresh token cookie (with remaining TTL from original)
+// 6. Return new access token in response body
 // ═══════════════════════════════════════════════════════════════════
 
 export const refreshAdminToken = catchAsync(
@@ -70,7 +74,7 @@ export const refreshAdminToken = catchAsync(
       );
     }
 
-    const { userId, adminId, email, role, exp, jti } = decoded;
+    const { userId, exp, jti } = decoded;
 
     // ─────────────────────────────────────────────────────────────────
     // Step 2b: Ensure this refresh token has not been revoked.
@@ -82,7 +86,7 @@ export const refreshAdminToken = catchAsync(
 
     if (!isValid) {
       logger.warn("Admin token refresh - refresh JTI revoked or not found", {
-        adminId,
+        adminId: decoded.adminId,
         userId,
       });
       res.clearCookie(ADMIN_REFRESH_TOKEN_COOKIE_NAME, { path: ADMIN_COOKIE_PATH });
@@ -95,13 +99,57 @@ export const refreshAdminToken = catchAsync(
     }
 
     // ─────────────────────────────────────────────────────────────────
+    // Step 2c: Re-read the user's CURRENT admin state from Postgres.
+    // Never copy role from the old token: the admin may have been
+    // demoted, had their role changed, or been suspended since it was
+    // issued. Tokens are minted from DB values only.
+    // ─────────────────────────────────────────────────────────────────
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        email: true,
+        isSuspended: true,
+        role: { select: { level: true } },
+        admin: { select: { id: true } },
+      },
+    });
+
+    const currentRole = user?.role?.level;
+
+    if (
+      !user ||
+      !user.admin ||
+      !currentRole ||
+      !VALID_ADMIN_ROLES.includes(currentRole) ||
+      user.isSuspended
+    ) {
+      logger.warn("Admin token refresh - user no longer a valid admin", {
+        userId,
+        hasAdminRecord: !!user?.admin,
+        role: currentRole,
+        isSuspended: user?.isSuspended,
+      });
+      await revokeAdminRefreshTokens(userId);
+      res.clearCookie(ADMIN_REFRESH_TOKEN_COOKIE_NAME, { path: ADMIN_COOKIE_PATH });
+      return next(
+        new UnauthorizedAccess().handleResponse(res, {
+          info: "Admin session has been invalidated. Please login again.",
+          code: "ADMIN_SESSION_INVALIDATED",
+        }),
+      );
+    }
+
+    const adminId = user.admin.id;
+
+    // ─────────────────────────────────────────────────────────────────
     // Step 3: Generate new tokens (both access and refresh)
     // ─────────────────────────────────────────────────────────────────
     const tokens = generateAdminTokens({
       userId,
       adminId,
-      email,
-      role,
+      email: user.email,
+      role: currentRole,
     });
 
     // ─────────────────────────────────────────────────────────────────

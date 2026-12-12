@@ -23,24 +23,29 @@ export const getCaLeaderboard = catchAsync(
 
     const skip = (page - 1) * limit;
 
-    // Build orderBy based on sortBy parameter
-    type OrderByType = {
-      numberOfReferrals?: "asc" | "desc";
-      user?: { firstName?: "asc" | "desc"; college?: "asc" | "desc" };
-    };
-    let orderBy: OrderByType;
+    // Build orderBy based on sortBy parameter.
+    // Always ends with a stable tie-break (createdAt asc, id asc) so pages
+    // don't shuffle/duplicate rows between requests when sort keys are equal.
+    type SortDir = "asc" | "desc";
+    type OrderByItem =
+      | { numberOfReferrals: SortDir }
+      | { user: { firstName?: SortDir; college?: SortDir } }
+      | { createdAt: SortDir }
+      | { id: SortDir };
+    let primaryOrderBy: OrderByItem;
     switch (sortBy) {
       case "name":
-        orderBy = { user: { firstName: sortOrder } };
+        primaryOrderBy = { user: { firstName: sortOrder } };
         break;
       case "college":
-        orderBy = { user: { college: sortOrder } };
+        primaryOrderBy = { user: { college: sortOrder } };
         break;
       case "referrals":
       default:
-        orderBy = { numberOfReferrals: sortOrder };
+        primaryOrderBy = { numberOfReferrals: sortOrder };
         break;
     }
+    const orderBy: OrderByItem[] = [primaryOrderBy, { createdAt: "asc" }, { id: "asc" }];
 
     // Get total count for pagination
     const totalCount = await prisma.caProfile.count();
@@ -68,32 +73,34 @@ export const getCaLeaderboard = catchAsync(
       },
     });
 
-    // To calculate actual rank, we need to know how many CAs have MORE referrals
-    // For each CA in the result, calculate their rank based on referral count
-    const rankedLeaderboard = await Promise.all(
-      leaderboard.map(async (ca) => {
-        // Count how many CAs have more referrals than this one
-        const higherRankedCount = await prisma.caProfile.count({
-          where: {
-            numberOfReferrals: { gt: ca.numberOfReferrals },
-          },
-        });
-        // Rank is higherRankedCount + 1 (1-indexed)
-        const rank = higherRankedCount + 1;
+    // Rank = 1 + number of CAs with MORE referrals (ties share a rank).
+    // One groupBy over the distinct referral counts instead of one count()
+    // query per row (N+1).
+    const referralCountGroups = await prisma.caProfile.groupBy({
+      by: ["numberOfReferrals"],
+      _count: { _all: true },
+    });
 
-        return {
-          rank,
-          id: ca.id,
-          referralId: ca.referralId,
-          referralCount: ca.numberOfReferrals,
-          name: ca.user.firstName
-            ? `${ca.user.firstName} ${ca.user.lastName ?? ""}`.trim()
-            : ca.user.slugName || "Anonymous",
-          avatarUrl: ca.user.candidatePhotoUrl ?? ca.user.googleAvatarUrl,
-          college: ca.user.college,
-        };
-      }),
-    );
+    const rankedLeaderboard = leaderboard.map((ca) => {
+      const higherRankedCount = referralCountGroups.reduce(
+        (sum, g) => (g.numberOfReferrals > ca.numberOfReferrals ? sum + g._count._all : sum),
+        0,
+      );
+      // Rank is higherRankedCount + 1 (1-indexed)
+      const rank = higherRankedCount + 1;
+
+      return {
+        rank,
+        id: ca.id,
+        referralId: ca.referralId,
+        referralCount: ca.numberOfReferrals,
+        name: ca.user.firstName
+          ? `${ca.user.firstName} ${ca.user.lastName ?? ""}`.trim()
+          : ca.user.slugName || "Anonymous",
+        avatarUrl: ca.user.candidatePhotoUrl ?? ca.user.googleAvatarUrl,
+        college: ca.user.college,
+      };
+    });
 
     const totalPages = Math.ceil(totalCount / limit);
 

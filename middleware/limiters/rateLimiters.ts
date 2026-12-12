@@ -34,6 +34,8 @@ import {
   CONTACT_RATE_LIMIT_MAX,
   ADMIN_RATE_LIMIT_WINDOW,
   ADMIN_RATE_LIMIT_MAX,
+  ADMIN_AUTH_RATE_LIMIT_WINDOW,
+  ADMIN_AUTH_RATE_LIMIT_MAX,
   PUBLIC_RATE_LIMIT_WINDOW,
   PUBLIC_RATE_LIMIT_MAX,
   SEARCH_RATE_LIMIT_WINDOW,
@@ -73,8 +75,8 @@ export const authRateLimiterMiddleware = createIpBasedLimiter(
 );
 
 /**
- * Admin actions limiter (User-based)
- * 30 requests/minute per user
+ * Admin actions limiter (User-based, falls back to IP on admin routes)
+ * 120 requests/minute
  */
 export const adminRateLimiterMiddleware = createUserBasedLimiter(
   "admin",
@@ -82,6 +84,20 @@ export const adminRateLimiterMiddleware = createUserBasedLimiter(
   ADMIN_RATE_LIMIT_MAX,
   {
     errorMessage: "Too many admin requests. Please slow down.",
+  },
+);
+
+/**
+ * Admin credential endpoints limiter (IP-based)
+ * Strict - /login, /forgot-password, /reset-password, /confirm-onboarding
+ * 10 requests/minute per IP
+ */
+export const adminAuthRateLimiterMiddleware = createIpBasedLimiter(
+  "admin-auth",
+  ADMIN_AUTH_RATE_LIMIT_WINDOW,
+  ADMIN_AUTH_RATE_LIMIT_MAX,
+  {
+    errorMessage: "Too many authentication attempts. Please wait before trying again.",
   },
 );
 

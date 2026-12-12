@@ -1,11 +1,19 @@
 import type { Response, NextFunction } from "express";
 import { catchAsync, type VerifiedRequest } from "zodex-axon/core";
 import { OkResponseStrategy } from "zodex-axon/responses";
+import { prisma } from "@root/prisma.js";
+import { logger } from "@logger/logger.js";
 import type { ContactUsRequestSchemaType } from "@schemas/user/contact.schema.js";
 
 /**
  * POST /contact
  * Handle contact form submissions (public endpoint - no auth required)
+ *
+ * Stored in the existing Prisma `Contact` table (columns: id, email,
+ * description). The form only sends name + email, so the name is kept in
+ * `description`.
+ *
+ * TODO: Send email notification to admin / integrate with ticketing.
  */
 const submitContact = catchAsync(
   async (
@@ -15,12 +23,15 @@ const submitContact = catchAsync(
   ) => {
     const { name, email } = req.validatedData;
 
-    // TODO: Implement actual contact handling:
-    // - Send email notification to admin
-    // - Store in database for tracking
-    // - Integrate with ticketing system (if any)
+    const contact = await prisma.contact.create({
+      data: {
+        email,
+        description: `Contact request from: ${name}`,
+      },
+      select: { id: true },
+    });
 
-    console.log(`[Contact] New submission from ${name} <${email}>`);
+    logger.info("Contact submission saved", { contactId: contact.id });
 
     new OkResponseStrategy().handleResponse(res, {
       info: "Message sent successfully",

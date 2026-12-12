@@ -1,6 +1,6 @@
 import type { Request, Response } from "express";
 import { prisma } from "@root/prisma.js";
-import { PurchaseModel } from "@root/databaseManagers/mongoose/index.js";
+import { PurchaseModel, MAIN_FEST_PURCHASE_FILTER } from "@root/databaseManagers/mongoose/index.js";
 import { queuePassesInvoiceEmail } from "@services/queue/emailQueue.service.js";
 import { queueWebsitePaymentExport } from "@services/queue/sheetsQueue.service.js";
 import { env } from "@lib/env/environment.js";
@@ -402,12 +402,14 @@ async function handleCancellation(attendee: KonfHubAttendee, webhookId: string, 
     return { success: false, error: "Purchase not found" };
   }
 
-  // Check if user has any other active purchases
+  // Check if user has any other active MAIN FEST purchases.
+  // Zonal purchases are excluded: they never grant isPaidUser.
   if (purchase.userId !== "UNMATCHED") {
     const otherActivePurchases = await PurchaseModel.countDocuments({
       userId: purchase.userId,
       status: { $in: ["VERIFIED", "CHECKED_IN"] },
       _id: { $ne: purchase._id },
+      ...MAIN_FEST_PURCHASE_FILTER,
     });
 
     // If no other active purchases, revoke paid status
