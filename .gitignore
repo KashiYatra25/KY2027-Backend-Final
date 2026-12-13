@@ -34,3 +34,6 @@ data/seeder.ts
 # k6 temp test files
 observability/k6/debug-test.js
 observability/k6/simple-test.js
+
+# Local data backups written by maintenance scripts
+scripts/backups/

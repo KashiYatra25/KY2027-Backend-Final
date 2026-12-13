@@ -11,8 +11,9 @@ export const createTeamRequestSchema = z.object({
     }),
   members: z
     .array(z.string().min(1, { message: "Invalid member ID" }))
-    .min(1, { message: "Team must have at least 1 other member" })
-    .max(9, { message: "Team can have at most 10 members including you" }),
+    // 0 other members = solo "team" (rulebook allows 1-N for some events).
+    // Max 49 others = 50 including you (largest rulebook team is 40).
+    .max(49, { message: "Team can have at most 50 members including you" }),
 });
 
 export type CreateTeamRequestSchemaType = z.infer<typeof createTeamRequestSchema>;

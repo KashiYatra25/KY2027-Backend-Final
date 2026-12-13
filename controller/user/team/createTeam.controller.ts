@@ -36,13 +36,9 @@ const createTeam = catchAsync(
     // (creator is always added automatically).
     const memberIds = [...new Set(req.validatedData.members)].filter((id) => id !== creatorId);
 
-    if (memberIds.length === 0) {
-      return next(
-        new BadRequest().handleResponse(res, {
-          info: "Team must have at least 1 other member",
-        }),
-      );
-    }
+    // A team may be just the creator: some events allow solo entries
+    // in team events (e.g. "teams of up to 3"). Event min/max sizes are
+    // enforced at event registration.
 
     // 1. Check team name is unique (fast path; the unique index is the
     //    source of truth and is handled on create below)

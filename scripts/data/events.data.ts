@@ -7,6 +7,7 @@
  */
 
 import type { EventCategory, ParticipationType } from "@prisma/client";
+import { RULEBOOK_EVENTS } from "./rulebook.data.js";
 
 // ═══════════════════════════════════════════════════════════════════
 // CATEGORY COORDINATORS
@@ -75,7 +76,7 @@ function withCoordinators(event: Omit<EventSeedData, 'coordinators'>): EventSeed
   };
 }
 
-export const eventsData: EventSeedData[] = [
+const baseEventsData: EventSeedData[] = [
   // ═══════════════════════════════════════════════════════════════════
   // ABHINAY - Theatre Events
   // ═══════════════════════════════════════════════════════════════════
@@ -1009,3 +1010,28 @@ export const eventsData: EventSeedData[] = [
     venue: "Open Area",
   }),
 ];
+
+// ═══════════════════════════════════════════════════════════════════
+// Apply the official rulebook (scripts/data/rulebook.data.ts) on top of the
+// base data, so seeding always matches the rulebook.
+// ═══════════════════════════════════════════════════════════════════
+export const eventsData: EventSeedData[] = baseEventsData.map((event) => {
+  const rb = RULEBOOK_EVENTS[event.slug];
+  if (!rb) return event;
+  const merged: EventSeedData = {
+    ...event,
+    ...(rb.participationType && { participationType: rb.participationType }),
+    ...(rb.tagline && { tagline: rb.tagline }),
+    ...(rb.description && { description: rb.description }),
+    rules: rb.rules,
+  };
+  if (rb.minTeamSize !== undefined) {
+    if (rb.minTeamSize === null) delete merged.minTeamSize;
+    else merged.minTeamSize = rb.minTeamSize;
+  }
+  if (rb.maxTeamSize !== undefined) {
+    if (rb.maxTeamSize === null) delete merged.maxTeamSize;
+    else merged.maxTeamSize = rb.maxTeamSize;
+  }
+  return merged;
+});
