@@ -2,6 +2,7 @@ import { Worker, type Job } from "bullmq";
 import { env } from "@lib/env/environment.js";
 import { logger } from "@logger/logger.js";
 import {
+  appendCaAcceptedRowIfMissing,
   appendManualPaymentRowIfMissing,
   appendUserRowIfMissing,
   appendWebsitePaymentRowIfMissing,
@@ -59,6 +60,9 @@ async function processJob(job: Job<SheetsJobData>): Promise<{ result: string }> 
       break;
     case "zonal-event-export":
       result = await appendZonalEventRowIfMissing(job.data.payload);
+      break;
+    case "ca-accepted-export":
+      result = await appendCaAcceptedRowIfMissing(job.data.payload);
       break;
     default:
       throw new Error(`Unknown sheets job type: ${String((job.data as { type?: unknown }).type)}`);

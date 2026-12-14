@@ -109,6 +109,20 @@ export const ZONAL_EVENT_SHEET_COLUMNS = [
   "registeredAt",
 ] as const;
 
+export const CA_SHEET_COLUMNS = [
+  "kyId",
+  "name",
+  "college",
+  "phone",
+] as const;
+
+export interface CaSheetRow {
+  kyId: string;
+  name: string;
+  college: string;
+  phone: string;
+}
+
 export interface ZonalEventSheetRow {
   eventRegistrationId: string;
   kyId: string;
@@ -455,4 +469,21 @@ export async function deleteZonalEventRow(eventRegistrationId: string): Promise<
 
   logger.info({ msg: "Deleted zonal event row from Google Sheet", eventRegistrationId, tabName, rowIndex });
   return true;
+}
+
+/**
+ * Append a CA Accepted row to the CA Accepted tab.
+ */
+export async function appendCaAcceptedRowIfMissing(row: CaSheetRow): Promise<AppendResult> {
+  const config = getConfig();
+  const spreadsheetId = clean(process.env.GOOGLE_SHEETS_CA_SPREADSHEET_ID) ?? config.spreadsheetId;
+  const tabName = clean(process.env.GOOGLE_SHEETS_CA_TAB_NAME) ?? "CA Accepted";
+  return appendRowIfMissing(
+    spreadsheetId,
+    tabName,
+    CA_SHEET_COLUMNS.length,
+    row.kyId,
+    [row.kyId, row.name, row.college, row.phone],
+    { kyId: row.kyId, name: row.name },
+  );
 }

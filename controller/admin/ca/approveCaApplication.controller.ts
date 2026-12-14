@@ -8,6 +8,7 @@ import type { AdminRequestWithVerifiedCreds } from "@controller/admin/helper/typ
 import type { CaApplicationApprovalRequestSchemaType } from "@schemas/admin/caApproval.schema.js";
 import { referralIdService } from "@root/services/referral/index.js";
 import { queueCaApplicationStatusEmail } from "@root/services/queue/index.js";
+import { queueCaAcceptedExport } from "@services/queue/sheetsQueue.service.js";
 import { env } from "@lib/env/environment.js";
 import { invalidateProfileCache } from "@services/redis/entityCache.service.js";
 
@@ -189,6 +190,27 @@ export const approveCaApplication = catchAsync(
       dashboardUrl: `${env.CLIENT_ORIGIN}/ca/dashboard`,
       websiteUrl: env.CLIENT_ORIGIN,
     });
+
+    prisma.user
+      .findUnique({
+        where: { id: application.userId },
+        select: { kyId: true, college: true, phone: true },
+      })
+      .then((caUser) => {
+        if (!caUser?.kyId) return null;
+        return queueCaAcceptedExport({
+          kyId: caUser.kyId,
+          name: userName,
+          college: caUser.college || "",
+          phone: caUser.phone || "",
+        });
+      })
+      .catch((err) => {
+        logger.error("Failed to queue CA accepted export", {
+          error: err instanceof Error ? err.message : String(err),
+          userId: application.userId,
+        });
+      });
 
     new OkResponseStrategy().handleResponse(res, {
       info: "CA application approved successfully",

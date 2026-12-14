@@ -4,6 +4,7 @@ import { logger } from "@logger/logger.js";
 import {
   getMissingSheetsEnvVars,
   isSheetsExportConfigured,
+  type CaSheetRow,
   type PaymentSheetRow,
   type UserSheetRow,
   type ZonalEventSheetRow,
@@ -45,6 +46,11 @@ export interface ZonalExportJobData {
   payload: ZonalSheetRow;
 }
 
+export interface CaAcceptedExportJobData {
+  type: "ca-accepted-export";
+  payload: CaSheetRow;
+}
+
 export interface ZonalEventExportJobData {
   type: "zonal-event-export";
   payload: ZonalEventSheetRow;
@@ -55,7 +61,8 @@ export type SheetsJobData =
   | ManualPaymentExportJobData
   | WebsitePaymentExportJobData
   | ZonalExportJobData
-  | ZonalEventExportJobData;
+  | ZonalEventExportJobData
+  | CaAcceptedExportJobData;
 
 export const SHEETS_JOB_ATTEMPTS = 6;
 
@@ -236,6 +243,36 @@ export async function queueZonalEventExport(row: ZonalEventSheetRow): Promise<st
   );
   logger.info("Sheets zonal event export job queued", {
     eventRegistrationId: row.eventRegistrationId,
+    kyId: row.kyId,
+    jobId: job.id,
+  });
+  return job.id ?? jobId;
+}
+
+export async function queueCaAcceptedExport(row: CaSheetRow): Promise<string | null> {
+  if (!isSheetsExportConfigured()) {
+    logger.error("Google Sheets CA accepted export skipped - exports are NOT configured", {
+      kyId: row.kyId,
+      missingEnvVars: getMissingSheetsEnvVars(),
+    });
+    return null;
+  }
+
+  const jobId = `sheet-ca-accepted-${row.kyId}`;
+  const existing = await sheetsQueue.getJob(jobId);
+  if (existing) {
+    const state = await existing.getState();
+    if (state === "failed") {
+      await existing.remove();
+    }
+  }
+
+  const job = await sheetsQueue.add(
+    "ca-accepted-export",
+    { type: "ca-accepted-export", payload: row },
+    { jobId },
+  );
+  logger.info("Sheets CA accepted export job queued", {
     kyId: row.kyId,
     jobId: job.id,
   });
