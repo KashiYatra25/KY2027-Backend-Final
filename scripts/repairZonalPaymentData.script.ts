@@ -128,6 +128,8 @@ async function revokeWronglyPaidZonalUsers(): Promise<void> {
       id: { in: zonalUserIds.filter((id) => !mainFestHolderSet.has(id)) },
       isPaidUser: true,
       isFromIITBhu: false, // IIT BHU students get the main fest pass free
+      // Admins (MASTER_ADMIN/MANAGER/OPERATOR) are organisers: leave them as they are.
+      OR: [{ role: null }, { role: { level: "USER" } }],
     },
     select: { id: true, email: true, kyId: true },
   });
