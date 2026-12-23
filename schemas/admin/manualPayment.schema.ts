@@ -16,30 +16,19 @@ const manualPaymentUserSchema = z.object({
 const MAX_USERS_PER_REQUEST = 100;
 const MAX_GROUPS_PER_REQUEST = 10;
 
-const groupDiscountSchema = z
-  .object({
-    type: z.enum(["PERCENT", "FLAT"]),
-    value: z.number().min(0, "Discount cannot be negative"),
-    reason: z.string().trim().max(200).optional(),
-  })
-  .refine((d) => d.type !== "PERCENT" || d.value <= 100, {
-    message: "Percentage discount cannot exceed 100",
-    path: ["value"],
-  });
-
-/** One Kashiyatra pass group: users + pass + optional discount. No amount: the server prices it. */
+/** One Kashiyatra pass group: which users get which pass. */
 const manualPaymentGroupSchema = z.object({
   passType: z.enum(["YATRI", "DARBAR", "SWARNIM"]),
   users: z.array(manualPaymentUserSchema).min(1, "Each group needs at least one user"),
-  discount: groupDiscountSchema.optional(),
 });
 
 /**
  * Schema for creating a manual payment request.
  *
  * Two shapes:
- * - Kashiyatra passes: `groups` (each group has its own pass and discount;
- *   the server computes all amounts from env pass prices).
+ * - Kashiyatra passes: `groups` (users split by pass) + `amount`, the total
+ *   actually received (any CA/bulk discount already taken off). The server
+ *   splits it across groups by list price (PASS_PRICE_* env).
  * - Zonal passes: top-level `users`, `passType` (ZONAL_*), `collegeSlug`, `amount`.
  *   (The single-pass shape with a Kashiyatra passType is still accepted for
  *   older admin panels; new panels send `groups`.)
@@ -67,12 +56,15 @@ export const createManualPaymentRequestSchema = z
     }
 
     if (data.groups) {
-      if (data.users || data.passType || data.amount !== undefined || data.collegeSlug) {
+      if (data.users || data.passType || data.collegeSlug) {
         ctx.addIssue({
           code: "custom",
           path: ["groups"],
-          message: "Send either groups or a single pass (users/passType/amount), not both",
+          message: "Send either groups or a single pass (users/passType), not both",
         });
+      }
+      if (data.amount === undefined) {
+        ctx.addIssue({ code: "custom", path: ["amount"], message: "Enter the amount received" });
       }
       const ids = data.groups.flatMap((g) => g.users.map((u) => u.userId));
       if (ids.length > MAX_USERS_PER_REQUEST) {

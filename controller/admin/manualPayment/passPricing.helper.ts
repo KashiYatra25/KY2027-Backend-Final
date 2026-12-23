@@ -12,8 +12,6 @@ import { MAIN_PASS_LABELS } from "@constants/pass.constants.js";
 export type MainPassType = keyof typeof MAIN_PASS_LABELS; // "YATRI" | "DARBAR" | "SWARNIM"
 export const MAIN_PASS_TYPES = Object.keys(MAIN_PASS_LABELS) as MainPassType[];
 
-export type DiscountType = "NONE" | "PERCENT" | "FLAT";
-
 export function getMainPassPrices(): Record<MainPassType, number> {
   return {
     YATRI: env.PASS_PRICE_YATRI,
@@ -22,72 +20,59 @@ export function getMainPassPrices(): Record<MainPassType, number> {
   };
 }
 
-export interface GroupDiscountInput {
-  type: "PERCENT" | "FLAT";
-  value: number;
-  reason?: string | undefined;
-}
-
-export interface PricedGroup {
-  passType: MainPassType;
-  quantity: number;
-  unitPrice: number;
-  subtotal: number;
-  discountType: DiscountType;
-  discountValue: number;
-  discountAmount: number;
-  discountReason: string | null;
-  total: number;
-}
-
 /** Round to paise (2 decimals). */
 export function roundMoney(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
+export interface AllocatedGroup {
+  passType: MainPassType;
+  quantity: number;
+  /** List price per pass (from env). */
+  unitPrice: number;
+  /** quantity x unitPrice. */
+  subtotal: number;
+  /** This group's share of the amount actually received. */
+  total: number;
+}
+
 /**
- * Price one group: quantity x unit price, minus an optional discount.
- * Returns an error message instead of a group if the discount is invalid.
+ * The admin enters the total amount actually received for the whole request
+ * (e.g. a CA or bulk discount is already taken off). Split that amount across
+ * groups in proportion to their list price, so revenue per pass stays
+ * realistic. Parts add up exactly to `amount` (to the paisa).
  */
-export function priceGroup(
-  passType: MainPassType,
-  quantity: number,
-  discount: GroupDiscountInput | undefined,
-): { group: PricedGroup } | { error: string } {
-  const unitPrice = getMainPassPrices()[passType];
-  const subtotal = roundMoney(unitPrice * quantity);
-  const label = MAIN_PASS_LABELS[passType];
+export function allocateReceivedAmount(
+  groups: { passType: MainPassType; quantity: number }[],
+  amount: number,
+): { groups: AllocatedGroup[]; expectedAmount: number } {
+  const prices = getMainPassPrices();
+  const priced = groups.map((g) => ({
+    passType: g.passType,
+    quantity: g.quantity,
+    unitPrice: prices[g.passType],
+    subtotal: roundMoney(prices[g.passType] * g.quantity),
+  }));
+  const expectedAmount = roundMoney(priced.reduce((sum, g) => sum + g.subtotal, 0));
+  const amountPaise = Math.round(amount * 100);
 
-  let discountType: DiscountType = "NONE";
-  let discountValue = 0;
-  let discountAmount = 0;
-
-  if (discount && discount.value > 0) {
-    discountType = discount.type;
-    discountValue = discount.value;
-    if (discount.type === "PERCENT") {
-      if (discount.value > 100) return { error: `${label}: percentage discount cannot exceed 100%` };
-      discountAmount = roundMoney((subtotal * discount.value) / 100);
-    } else {
-      if (discount.value > subtotal) {
-        return { error: `${label}: discount ₹${discount.value} is more than the group subtotal ₹${subtotal}` };
-      }
-      discountAmount = roundMoney(discount.value);
-    }
+  // Weight each group by its list subtotal (fall back to head count if all prices are 0).
+  const weights = priced.map((g) => (expectedAmount > 0 ? g.subtotal : g.quantity));
+  const weightSum = weights.reduce((a, b) => a + b, 0);
+  const exact = weights.map((w) => (weightSum > 0 ? (amountPaise * w) / weightSum : 0));
+  const floors = exact.map(Math.floor);
+  let leftover = amountPaise - floors.reduce((a, b) => a + b, 0);
+  // Largest remainder first, so the parts sum exactly to the amount.
+  const order = exact.map((v, i) => ({ i, r: v - Math.floor(v) })).sort((x, y) => y.r - x.r);
+  for (const { i } of order) {
+    if (leftover <= 0) break;
+    floors[i] = (floors[i] ?? 0) + 1;
+    leftover--;
   }
 
   return {
-    group: {
-      passType,
-      quantity,
-      unitPrice,
-      subtotal,
-      discountType,
-      discountValue,
-      discountAmount,
-      discountReason: discountType === "NONE" ? null : discount?.reason?.trim() || null,
-      total: roundMoney(subtotal - discountAmount),
-    },
+    groups: priced.map((g, i) => ({ ...g, total: (floors[i] ?? 0) / 100 })),
+    expectedAmount,
   };
 }
 

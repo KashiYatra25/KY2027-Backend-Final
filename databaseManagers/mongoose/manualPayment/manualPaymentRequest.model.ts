@@ -22,7 +22,8 @@ const ManualPaymentUserSchema = new Schema(
 
 /**
  * One pass group inside a request (Kashiyatra passes only).
- * Amounts are computed by the server from env pass prices.
+ * `subtotal` is the list value; `total` is this group's share of the amount
+ * actually received (split by the server in proportion to list price).
  */
 const ManualPaymentGroupSchema = new Schema(
   {
@@ -31,10 +32,6 @@ const ManualPaymentGroupSchema = new Schema(
     quantity: { type: Number, required: true, min: 1 },
     unitPrice: { type: Number, required: true, min: 0 },
     subtotal: { type: Number, required: true, min: 0 },
-    discountType: { type: String, enum: ["NONE", "PERCENT", "FLAT"], default: "NONE" },
-    discountValue: { type: Number, default: 0, min: 0 },
-    discountAmount: { type: Number, default: 0, min: 0 },
-    discountReason: { type: String, default: null },
     total: { type: Number, required: true, min: 0 },
   },
   { _id: false }
@@ -112,6 +109,13 @@ export const ManualPaymentRequestSchema = new Schema(
       type: String,
       required: true,
       enum: ["UPI", "NETBANKING", "WALLET", "CASH"],
+    },
+
+    // List value of all groups at request time (grouped requests only).
+    // amount < expectedAmount means a discount was given.
+    expectedAmount: {
+      type: Number,
+      default: null,
     },
 
     // Total amount paid

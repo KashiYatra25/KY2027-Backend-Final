@@ -7,7 +7,7 @@ import { prisma } from "@root/prisma.js";
 import { logger } from "@logger/logger.js";
 import type { AdminRequestWithVerifiedCreds } from "@controller/admin/helper/types/jwt.types.js";
 import type { CreateManualPaymentRequestSchemaType } from "@schemas/admin/manualPayment.schema.js";
-import { priceGroup, roundMoney, type PricedGroup } from "./passPricing.helper.js";
+import { allocateReceivedAmount, roundMoney, type AllocatedGroup } from "./passPricing.helper.js";
 import crypto from "crypto";
 
 // ═══════════════════════════════════════════════════════════════════
@@ -16,8 +16,9 @@ import crypto from "crypto";
 // Admin creates a bulk payment request for users who paid offline.
 // Request goes to PENDING status, MASTER_ADMIN must approve.
 //
-// Kashiyatra passes are sent as `groups` (each with its own pass and an
-// optional discount); the server prices every group from env pass prices.
+// Kashiyatra passes are sent as `groups` (users split by pass) plus the
+// total amount actually received. The server records the list value
+// (count x env price) and splits the received amount across groups by it.
 // Zonal passes use the single-pass shape (users + passType + amount).
 // ═══════════════════════════════════════════════════════════════════
 
@@ -75,8 +76,8 @@ async function verifyUsers(users: ManualPaymentUser[]): Promise<{
  * POST /admin/manual-payment/request
  *
  * Body (Kashiyatra passes):
- * - groups: Array<{ passType: YATRI|DARBAR|SWARNIM, users, discount?: { type: PERCENT|FLAT, value, reason? } }>
- * - paymentMethod, bonafides? (none for CASH, at least one otherwise)
+ * - groups: Array<{ passType: YATRI|DARBAR|SWARNIM, users }>
+ * - amount: total actually received, paymentMethod, bonafides? (none for CASH, at least one otherwise)
  *
  * Body (zonal passes):
  * - users, passType: ZONAL_SINGLE|ZONAL_MULTI, collegeSlug, amount, paymentMethod, bonafides?
@@ -131,49 +132,27 @@ export const createManualPaymentRequest = catchAsync(
     let passType: StoredPassType;
     let collegeSlug: string | null = null;
     let amount: number;
-    let groups: (PricedGroup & { users: ManualPaymentUser[] })[] | undefined;
+    let expectedAmount: number | null = null;
+    let groups: (AllocatedGroup & { users: ManualPaymentUser[] })[] | undefined;
 
     if (body.groups) {
-      groups = [];
-      for (const g of body.groups) {
-        const groupUsers = g.users.map((u) => verified.get(u.userId)!);
-        const priced = priceGroup(g.passType, groupUsers.length, g.discount);
-        if ("error" in priced) {
-          new BadRequest().handleResponse(res, { info: priced.error });
-          return;
-        }
-        groups.push({ ...priced.group, users: groupUsers });
-      }
+      amount = roundMoney(body.amount!);
+      const groupUsers = body.groups.map((g) => g.users.map((u) => verified.get(u.userId)!));
+      const allocation = allocateReceivedAmount(
+        body.groups.map((g, i) => ({ passType: g.passType, quantity: groupUsers[i]!.length })),
+        amount,
+      );
+      groups = allocation.groups.map((g, i) => ({ ...g, users: groupUsers[i]! }));
+      expectedAmount = allocation.expectedAmount;
       requestUsers = groups.flatMap((g) => g.users);
       passType = groups.length === 1 ? groups[0]!.passType : "MIXED";
-      amount = roundMoney(groups.reduce((sum, g) => sum + g.total, 0));
     } else {
       // Single-pass shape: zonal passes (and older admin panels).
       requestUsers = [...verified.values()];
       passType = body.passType!;
       const isZonal = passType === "ZONAL_SINGLE" || passType === "ZONAL_MULTI";
       collegeSlug = isZonal ? body.collegeSlug ?? null : null;
-      if (isZonal) {
-        amount = body.amount!;
-      } else {
-        // Older admin panels send a Kashiyatra pass without groups: still
-        // price it on the server (count x env price); the client amount is ignored.
-        const priced = priceGroup(passType as "YATRI" | "DARBAR" | "SWARNIM", requestUsers.length, undefined);
-        if ("error" in priced) {
-          new BadRequest().handleResponse(res, { info: priced.error });
-          return;
-        }
-        amount = priced.group.total;
-        if (body.amount !== amount) {
-          logger.warn({
-            msg: "Legacy manual payment request: client amount ignored, priced on server",
-            requestedBy: adminEmail,
-            passType,
-            clientAmount: body.amount,
-            serverAmount: amount,
-          });
-        }
-      }
+      amount = body.amount!;
     }
 
     const requestId = `MPR-${Date.now()}-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
@@ -190,7 +169,7 @@ export const createManualPaymentRequest = catchAsync(
       paymentMethod,
       amount,
       bonafides,
-      ...(groups && { groups }),
+      ...(groups && { groups, expectedAmount }),
       status: "PENDING",
     });
 
@@ -202,6 +181,7 @@ export const createManualPaymentRequest = catchAsync(
       passType,
       groups: groups?.length ?? 0,
       amount,
+      expectedAmount,
     });
 
     new OkResponseStrategy().handleResponse(res, {
@@ -213,6 +193,7 @@ export const createManualPaymentRequest = catchAsync(
         passType: request.passType,
         amount: request.amount,
         groups: groups ?? null,
+        expectedAmount,
         createdAt: request.createdAt,
       },
     });
