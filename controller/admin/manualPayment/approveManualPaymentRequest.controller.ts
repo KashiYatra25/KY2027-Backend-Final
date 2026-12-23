@@ -16,6 +16,12 @@ import { logger } from "@logger/logger.js";
 import type { AdminRequestWithVerifiedCreds } from "@controller/admin/helper/types/jwt.types.js";
 import { findManualPaymentRequestor } from "./requestorLookup.helper.js";
 import { MAIN_PASS_LABELS } from "@constants/pass.constants.js";
+import {
+  describeRequestPasses,
+  mainPassAllocations,
+  splitAmount,
+  toPurchasePaymentMethod,
+} from "./passPricing.helper.js";
 import type {
   ApproveManualPaymentRequestSchemaType,
   ManualPaymentRequestIdParamRequestSchemaType,
@@ -110,19 +116,33 @@ export const approveManualPaymentRequest = catchAsync(
     const processedUsers: string[] = [];
     const errors: string[] = [];
 
-    for (const user of request.users) {
-      try {
-        if (isZonal && request.collegeSlug) {
-          // Create/update zonal pass
+    const recordError = (kyId: string, userId: string, err: unknown) => {
+      const errorMsg = err instanceof Error ? err.message : "Unknown error";
+      errors.push(`${kyId}: ${errorMsg}`);
+      logger.error({
+        msg: "Error processing user in manual payment approval",
+        userId,
+        kyId,
+        error: errorMsg,
+      });
+    };
+
+    if (isZonal && request.collegeSlug) {
+      const zonalPassType = request.passType === "ZONAL_MULTI" ? "MULTI_EVENT" : "SINGLE_EVENT";
+      const shares = splitAmount(request.amount, request.users.length);
+
+      for (const [index, user] of request.users.entries()) {
+        try {
           const eventLimit = request.passType === "ZONAL_MULTI" ? -1 : 1;
-          
+          const share = shares[index] ?? 0;
+
           const zonalDoc = await ZonalUserCollegeModel.findOneAndUpdate(
             { userId: user.userId, collegeSlug: request.collegeSlug },
             {
               $push: {
                 passes: {
-                  passType: request.passType === "ZONAL_MULTI" ? "MULTI_EVENT" : "SINGLE_EVENT",
-                  amount: request.amount / request.users.length,
+                  passType: zonalPassType,
+                  amount: share,
                   paymentStatus: "completed",
                   paymentSource: "manual",
                   purchasedAt: new Date(),
@@ -145,8 +165,8 @@ export const approveManualPaymentRequest = catchAsync(
             kyId: user.kyId,
             email: user.email,
             collegeSlug: request.collegeSlug,
-            passType: request.passType === "ZONAL_MULTI" ? "MULTI_EVENT" : "SINGLE_EVENT",
-            amount: request.amount / request.users.length,
+            passType: zonalPassType,
+            amount: share,
             paymentSource: "manual",
             paymentId: "",
             purchasedAt: new Date().toISOString(),
@@ -156,23 +176,33 @@ export const approveManualPaymentRequest = catchAsync(
               error: err instanceof Error ? err.message : String(err),
             });
           });
-          
+
           // NOTE: Zonal passes must NOT set isPaidUser. isPaidUser grants
           // access to main Kashiyatra fest events; a zonal pass only grants
           // access to that college's zonal events (via ZonalUserCollege).
 
           // Invalidate cached profile so the new zonal pass shows up
           await invalidateProfileCache(user.userId);
-        } else {
-          // Create main festival purchase
+          processedUsers.push(user.kyId);
+        } catch (err) {
+          recordError(user.kyId, user.userId, err);
+        }
+      }
+    } else {
+      // Kashiyatra passes: each user gets their own group's pass and share.
+      const purchasePaymentMethod = toPurchasePaymentMethod(request.paymentMethod);
+
+      for (const { user, passType, amountPaid } of mainPassAllocations(request)) {
+        try {
+          const passName = PASS_TYPE_NAMES[passType] ?? passType;
           const purchase = await PurchaseModel.create({
             userId: user.userId,
             source: "manual_other",
-            passType: request.passType,
-            amountPaid: request.amount / request.users.length,
+            passType: passName,
+            amountPaid,
             status: "VERIFIED",
             manualVerification: {
-              paymentMethod: request.paymentMethod.toLowerCase() as "upi" | "bank_transfer" | "cash" | "other",
+              paymentMethod: purchasePaymentMethod,
               verifiedBy: adminEmail,
               verifiedAt: new Date(),
             },
@@ -186,10 +216,10 @@ export const approveManualPaymentRequest = catchAsync(
             purchaseId: String(purchase._id),
             kyId: user.kyId,
             email: user.email,
-            passType: request.passType,
+            passType: passName,
             amountPaid: purchase.amountPaid,
             source: "manual_other",
-            paymentMethod: request.paymentMethod.toLowerCase(),
+            paymentMethod: purchasePaymentMethod,
             verifiedBy: adminEmail,
             bookingId: "",
             paymentId: "",
@@ -202,26 +232,17 @@ export const approveManualPaymentRequest = catchAsync(
             });
           });
 
-          // Update user's isPaidUser status
           await prisma.user.update({
             where: { id: user.userId },
             data: { isPaidUser: true },
           });
-          
+
           // Invalidate cached profile so user sees updated isPaidUser status
           await invalidateProfileCache(user.userId);
+          processedUsers.push(user.kyId);
+        } catch (err) {
+          recordError(user.kyId, user.userId, err);
         }
-
-        processedUsers.push(user.kyId);
-      } catch (err) {
-        const errorMsg = err instanceof Error ? err.message : "Unknown error";
-        errors.push(`${user.kyId}: ${errorMsg}`);
-        logger.error({
-          msg: "Error processing user in manual payment approval",
-          userId: user.userId,
-          kyId: user.kyId,
-          error: errorMsg,
-        });
       }
     }
 
@@ -241,7 +262,7 @@ export const approveManualPaymentRequest = catchAsync(
           requestorEmail: email,
           requestId,
           status: "APPROVED",
-          passType: PASS_TYPE_NAMES[request.passType] || request.passType,
+          passType: describeRequestPasses(request, PASS_TYPE_NAMES),
           numberOfUsers: request.users.length,
           totalAmount: request.amount,
           processedBy: adminEmail,

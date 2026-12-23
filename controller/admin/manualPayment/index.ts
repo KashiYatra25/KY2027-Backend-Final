@@ -5,3 +5,4 @@ export { approveManualPaymentRequest } from "./approveManualPaymentRequest.contr
 export { rejectManualPaymentRequest } from "./rejectManualPaymentRequest.controller.js";
 export { getPresignedUploadUrls } from "./getPresignedUploadUrls.controller.js";
 export { getBonafideUrls } from "./getBonafideUrls.controller.js";
+export { getPassPrices } from "./getPassPrices.controller.js";

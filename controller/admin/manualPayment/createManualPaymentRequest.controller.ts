@@ -6,13 +6,19 @@ import { ManualPaymentRequestModel } from "@root/databaseManagers/mongoose/index
 import { prisma } from "@root/prisma.js";
 import { logger } from "@logger/logger.js";
 import type { AdminRequestWithVerifiedCreds } from "@controller/admin/helper/types/jwt.types.js";
+import type { CreateManualPaymentRequestSchemaType } from "@schemas/admin/manualPayment.schema.js";
+import { priceGroup, roundMoney, type PricedGroup } from "./passPricing.helper.js";
 import crypto from "crypto";
 
 // ═══════════════════════════════════════════════════════════════════
 // CREATE MANUAL PAYMENT REQUEST
-// 
+//
 // Admin creates a bulk payment request for users who paid offline.
 // Request goes to PENDING status, MASTER_ADMIN must approve.
+//
+// Kashiyatra passes are sent as `groups` (each with its own pass and an
+// optional discount); the server prices every group from env pass prices.
+// Zonal passes use the single-pass shape (users + passType + amount).
 // ═══════════════════════════════════════════════════════════════════
 
 interface ManualPaymentUser {
@@ -21,135 +27,170 @@ interface ManualPaymentUser {
   email: string;
 }
 
-interface CreateManualPaymentBody {
-  users: ManualPaymentUser[];
-  passType: "DARBAR" | "YATRI" | "SWARNIM" | "ZONAL_SINGLE" | "ZONAL_MULTI";
-  collegeSlug?: string;
-  paymentMethod: "UPI" | "NETBANKING" | "WALLET" | "CASH";
-  amount: number;
-  bonafides?: string[]; // R2 keys
+type InvalidUser = ManualPaymentUser & { reason: string };
+
+type StoredPassType = NonNullable<CreateManualPaymentRequestSchemaType["passType"]> | "MIXED";
+
+/**
+ * Check client-supplied users against Postgres. Returns DB values for valid
+ * users and a reason for every invalid one.
+ */
+async function verifyUsers(users: ManualPaymentUser[]): Promise<{
+  verified: Map<string, ManualPaymentUser>;
+  invalid: InvalidUser[];
+}> {
+  const ids = [...new Set(users.map((u) => u.userId))];
+  const dbUsers = await prisma.user.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, kyId: true, email: true, isSuspended: true },
+  });
+  const dbUserMap = new Map(dbUsers.map((u) => [u.id, u]));
+
+  const verified = new Map<string, ManualPaymentUser>();
+  const invalid: InvalidUser[] = [];
+
+  for (const clientUser of users) {
+    if (verified.has(clientUser.userId)) continue;
+    const dbUser = dbUserMap.get(clientUser.userId);
+
+    if (!dbUser) {
+      invalid.push({ ...clientUser, reason: "User not found" });
+    } else if (dbUser.isSuspended) {
+      invalid.push({ ...clientUser, reason: "User is suspended" });
+    } else if (
+      !dbUser.kyId ||
+      dbUser.kyId !== clientUser.kyId ||
+      dbUser.email.toLowerCase() !== clientUser.email.toLowerCase()
+    ) {
+      invalid.push({ ...clientUser, reason: "kyId/email does not match user record" });
+    } else {
+      verified.set(dbUser.id, { userId: dbUser.id, kyId: dbUser.kyId, email: dbUser.email });
+    }
+  }
+
+  return { verified, invalid };
 }
 
 /**
  * POST /admin/manual-payment/request
- * Create a manual payment request for bulk user passes
- * 
- * Body:
- * - users: Array<{ userId, kyId, email }>
- * - passType: "DARBAR" | "YATRI" | "SWARNIM" | "ZONAL_SINGLE" | "ZONAL_MULTI"
- * - collegeSlug?: string (required for zonal passes)
- * - paymentMethod: "UPI" | "NETBANKING" | "WALLET" | "CASH"
- * - amount: number
- * - bonafides?: string[] (R2 keys for uploaded files)
+ *
+ * Body (Kashiyatra passes):
+ * - groups: Array<{ passType: YATRI|DARBAR|SWARNIM, users, discount?: { type: PERCENT|FLAT, value, reason? } }>
+ * - paymentMethod, bonafides? (none for CASH, at least one otherwise)
+ *
+ * Body (zonal passes):
+ * - users, passType: ZONAL_SINGLE|ZONAL_MULTI, collegeSlug, amount, paymentMethod, bonafides?
  */
 export const createManualPaymentRequest = catchAsync(
   async (
-    req: VerifiedRequest<{ body: CreateManualPaymentBody }, AdminRequestWithVerifiedCreds>,
+    req: VerifiedRequest<{ body: CreateManualPaymentRequestSchemaType }, AdminRequestWithVerifiedCreds>,
     res: Response,
     _next: NextFunction,
   ): Promise<void> => {
-    const { users, passType, collegeSlug, paymentMethod, amount, bonafides } = req.validatedData;
+    const body = req.validatedData;
+    const { paymentMethod } = body;
+    const bonafides = paymentMethod === "CASH" ? [] : body.bonafides ?? [];
     const adminEmail = req.admin.email;
     const adminRole = req.admin.role;
 
-    // Look up admin's name from User table
     const adminUser = await prisma.user.findUnique({
       where: { id: req.admin.userId },
       select: { firstName: true, lastName: true },
     });
-    const adminName = adminUser?.firstName 
-      ? `${adminUser.firstName}${adminUser.lastName ? ` ${adminUser.lastName}` : ""}` 
+    const adminName = adminUser?.firstName
+      ? `${adminUser.firstName}${adminUser.lastName ? ` ${adminUser.lastName}` : ""}`
       : null;
 
-    // Validate users array
-    if (!users || users.length === 0) {
-      new BadRequest().handleResponse(res, {
-        info: "At least one user is required",
-      });
+    // ─── Collect every user in the request ───────────────────────────
+    const allClientUsers: ManualPaymentUser[] = body.groups
+      ? body.groups.flatMap((g) => g.users)
+      : body.users ?? [];
+
+    if (allClientUsers.length === 0) {
+      new BadRequest().handleResponse(res, { info: "At least one user is required" });
       return;
     }
 
-    // Validate zonal passes require collegeSlug
-    const isZonal = passType === "ZONAL_SINGLE" || passType === "ZONAL_MULTI";
-    if (isZonal && !collegeSlug) {
-      new BadRequest().handleResponse(res, {
-        info: "College slug is required for zonal passes",
-      });
-      return;
-    }
-
-    // ─────────────────────────────────────────────────────────────────
-    // Do not trust client-supplied user objects:
-    // 1. Dedupe by userId
-    // 2. Load users from Postgres by id
-    // 3. Reject any that don't exist, are suspended, or whose kyId/email
-    //    don't match the DB
-    // 4. Store DB values only
-    // ─────────────────────────────────────────────────────────────────
-    const dedupedUsers = [...new Map(users.map((u) => [u.userId, u])).values()];
-    const dedupedIds = dedupedUsers.map((u) => u.userId);
-
-    const dbUsers = await prisma.user.findMany({
-      where: { id: { in: dedupedIds } },
-      select: { id: true, kyId: true, email: true, isSuspended: true },
-    });
-    const dbUserMap = new Map(dbUsers.map((u) => [u.id, u]));
-
-    const invalidUsers: Array<{ userId: string; kyId: string; email: string; reason: string }> = [];
-    const verifiedUsers: ManualPaymentUser[] = [];
-
-    for (const clientUser of dedupedUsers) {
-      const dbUser = dbUserMap.get(clientUser.userId);
-
-      if (!dbUser) {
-        invalidUsers.push({ ...clientUser, reason: "User not found" });
-        continue;
-      }
-      if (dbUser.isSuspended) {
-        invalidUsers.push({ ...clientUser, reason: "User is suspended" });
-        continue;
-      }
-      if (
-        !dbUser.kyId ||
-        dbUser.kyId !== clientUser.kyId ||
-        dbUser.email.toLowerCase() !== clientUser.email.toLowerCase()
-      ) {
-        invalidUsers.push({ ...clientUser, reason: "kyId/email does not match user record" });
-        continue;
-      }
-
-      verifiedUsers.push({ userId: dbUser.id, kyId: dbUser.kyId, email: dbUser.email });
-    }
-
-    if (invalidUsers.length > 0) {
+    // Never trust client-supplied user objects.
+    const { verified, invalid } = await verifyUsers(allClientUsers);
+    if (invalid.length > 0) {
       logger.warn({
         msg: "Manual payment request rejected - invalid users",
         requestedBy: adminEmail,
-        invalidCount: invalidUsers.length,
+        invalidCount: invalid.length,
       });
       new BadRequest().handleResponse(res, {
         info: "Some users are invalid. Fix or remove them and try again.",
-        invalidUsers,
+        invalidUsers: invalid,
       });
       return;
     }
 
-    // Generate unique request ID
+    // ─── Build the stored request ────────────────────────────────────
+    let requestUsers: ManualPaymentUser[];
+    let passType: StoredPassType;
+    let collegeSlug: string | null = null;
+    let amount: number;
+    let groups: (PricedGroup & { users: ManualPaymentUser[] })[] | undefined;
+
+    if (body.groups) {
+      groups = [];
+      for (const g of body.groups) {
+        const groupUsers = g.users.map((u) => verified.get(u.userId)!);
+        const priced = priceGroup(g.passType, groupUsers.length, g.discount);
+        if ("error" in priced) {
+          new BadRequest().handleResponse(res, { info: priced.error });
+          return;
+        }
+        groups.push({ ...priced.group, users: groupUsers });
+      }
+      requestUsers = groups.flatMap((g) => g.users);
+      passType = groups.length === 1 ? groups[0]!.passType : "MIXED";
+      amount = roundMoney(groups.reduce((sum, g) => sum + g.total, 0));
+    } else {
+      // Single-pass shape: zonal passes (and older admin panels).
+      requestUsers = [...verified.values()];
+      passType = body.passType!;
+      const isZonal = passType === "ZONAL_SINGLE" || passType === "ZONAL_MULTI";
+      collegeSlug = isZonal ? body.collegeSlug ?? null : null;
+      if (isZonal) {
+        amount = body.amount!;
+      } else {
+        // Older admin panels send a Kashiyatra pass without groups: still
+        // price it on the server (count x env price); the client amount is ignored.
+        const priced = priceGroup(passType as "YATRI" | "DARBAR" | "SWARNIM", requestUsers.length, undefined);
+        if ("error" in priced) {
+          new BadRequest().handleResponse(res, { info: priced.error });
+          return;
+        }
+        amount = priced.group.total;
+        if (body.amount !== amount) {
+          logger.warn({
+            msg: "Legacy manual payment request: client amount ignored, priced on server",
+            requestedBy: adminEmail,
+            passType,
+            clientAmount: body.amount,
+            serverAmount: amount,
+          });
+        }
+      }
+    }
+
     const requestId = `MPR-${Date.now()}-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
 
-    // Create the request
     const request = await ManualPaymentRequestModel.create({
       requestId,
       requestedBy: adminEmail,
       requestedByName: adminName,
       requestedByRole: adminRole,
-      users: verifiedUsers,
-      numberOfPasses: verifiedUsers.length,
+      users: requestUsers,
+      numberOfPasses: requestUsers.length,
       passType,
-      collegeSlug: isZonal ? collegeSlug : null,
+      collegeSlug,
       paymentMethod,
       amount,
-      bonafides: bonafides || [],
+      bonafides,
+      ...(groups && { groups }),
       status: "PENDING",
     });
 
@@ -157,8 +198,9 @@ export const createManualPaymentRequest = catchAsync(
       msg: "Manual payment request created",
       requestId,
       requestedBy: adminEmail,
-      numberOfPasses: verifiedUsers.length,
+      numberOfPasses: requestUsers.length,
       passType,
+      groups: groups?.length ?? 0,
       amount,
     });
 
@@ -170,6 +212,7 @@ export const createManualPaymentRequest = catchAsync(
         numberOfPasses: request.numberOfPasses,
         passType: request.passType,
         amount: request.amount,
+        groups: groups ?? null,
         createdAt: request.createdAt,
       },
     });

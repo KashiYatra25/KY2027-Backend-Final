@@ -34,6 +34,7 @@ import {
   rejectManualPaymentRequest,
   getPresignedUploadUrls,
   getBonafideUrls,
+  getPassPrices,
 } from "@controller/admin/manualPayment/index.js";
 import {
   getVenuesAdmin,
@@ -620,9 +621,21 @@ adminRouter.post(
 );
 
 /**
+ * GET /admin/manual-payment/pass-prices
+ * Kashiyatra pass prices (from env) used to price manual payment groups.
+ */
+adminRouter.get(
+  "/manual-payment/pass-prices",
+  adminRoleCheckerMiddleware("MASTER_ADMIN", "MANAGER", "OPERATOR"),
+  getPassPrices,
+);
+
+/**
  * POST /admin/manual-payment/request
  * Create a new manual payment request
- * Body: { users, passType, paymentMethod, amount, bonafides? }
+ * Body (Kashiyatra): { groups: [{ passType, users, discount? }], paymentMethod, bonafides? }
+ * Body (zonal):      { users, passType, collegeSlug, paymentMethod, amount, bonafides? }
+ * Cash requests must not include proof; other methods need at least one.
  */
 adminRouter.post(
   "/manual-payment/request",

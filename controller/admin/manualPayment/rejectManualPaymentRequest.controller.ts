@@ -10,6 +10,7 @@ import { logger } from "@logger/logger.js";
 import type { AdminRequestWithVerifiedCreds } from "@controller/admin/helper/types/jwt.types.js";
 import { findManualPaymentRequestor } from "./requestorLookup.helper.js";
 import { MAIN_PASS_LABELS } from "@constants/pass.constants.js";
+import { describeRequestPasses } from "./passPricing.helper.js";
 import type {
   RejectManualPaymentRequestSchemaType,
   ManualPaymentRequestIdParamRequestSchemaType,
@@ -112,7 +113,7 @@ export const rejectManualPaymentRequest = catchAsync(
           requestorEmail: email,
           requestId,
           status: "REJECTED",
-          passType: PASS_TYPE_NAMES[request.passType] || request.passType,
+          passType: describeRequestPasses(request, PASS_TYPE_NAMES),
           numberOfUsers: request.users.length,
           totalAmount: request.amount,
           processedBy: adminEmail,

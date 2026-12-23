@@ -81,6 +81,7 @@ export const getMyPaymentRequests = catchAsync(
         numberOfPasses: r.numberOfPasses,
         passType: r.passType,
         collegeSlug: r.collegeSlug,
+        groups: r.groups ?? null,
         paymentMethod: r.paymentMethod,
         amount: r.amount,
         bonafides: r.bonafides,

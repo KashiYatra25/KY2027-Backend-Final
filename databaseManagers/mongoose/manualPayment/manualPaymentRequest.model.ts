@@ -21,6 +21,26 @@ const ManualPaymentUserSchema = new Schema(
 );
 
 /**
+ * One pass group inside a request (Kashiyatra passes only).
+ * Amounts are computed by the server from env pass prices.
+ */
+const ManualPaymentGroupSchema = new Schema(
+  {
+    passType: { type: String, required: true, enum: ["YATRI", "DARBAR", "SWARNIM"] },
+    users: { type: [ManualPaymentUserSchema], required: true },
+    quantity: { type: Number, required: true, min: 1 },
+    unitPrice: { type: Number, required: true, min: 0 },
+    subtotal: { type: Number, required: true, min: 0 },
+    discountType: { type: String, enum: ["NONE", "PERCENT", "FLAT"], default: "NONE" },
+    discountValue: { type: Number, default: 0, min: 0 },
+    discountAmount: { type: Number, default: 0, min: 0 },
+    discountReason: { type: String, default: null },
+    total: { type: Number, required: true, min: 0 },
+  },
+  { _id: false }
+);
+
+/**
  * Main Manual Payment Request Schema
  */
 export const ManualPaymentRequestSchema = new Schema(
@@ -70,7 +90,15 @@ export const ManualPaymentRequestSchema = new Schema(
     passType: {
       type: String,
       required: true,
-      enum: ["DARBAR", "YATRI", "SWARNIM", "ZONAL_SINGLE", "ZONAL_MULTI"],
+      // "MIXED" = request with more than one pass group (see `groups`).
+      enum: ["DARBAR", "YATRI", "SWARNIM", "ZONAL_SINGLE", "ZONAL_MULTI", "MIXED"],
+    },
+
+    // Pass groups (Kashiyatra passes). Absent on older/zonal requests, which
+    // use the top-level passType/users/amount as a single group.
+    groups: {
+      type: [ManualPaymentGroupSchema],
+      default: undefined,
     },
 
     // College slug (required for zonal passes)

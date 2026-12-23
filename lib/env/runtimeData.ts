@@ -180,6 +180,12 @@ function createRuntimeEnvironment(
       GOOGLE_SHEETS_WEBSITE_PAYMENTS_TAB_NAME: z.string().min(1).default("Verified Payments"),
       GOOGLE_SHEETS_ZONALS_TAB_NAME: z.string().min(1).default("Zonals Registrations"),
 
+      // Kashiyatra pass prices (INR) used to price manual payment requests.
+      // Override per environment; defaults match the public passes page.
+      PASS_PRICE_YATRI: z.string().regex(/^\d+$/, "Must be a whole number").transform(Number).default(2399),
+      PASS_PRICE_DARBAR: z.string().regex(/^\d+$/, "Must be a whole number").transform(Number).default(2699),
+      PASS_PRICE_SWARNIM: z.string().regex(/^\d+$/, "Must be a whole number").transform(Number).default(2999),
+
       // Runtime
       NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
     },
