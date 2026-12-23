@@ -325,30 +325,39 @@ export async function appendUserRowIfMissing(row: UserSheetRow): Promise<AppendR
   );
 }
 
+const DEFAULT_VERIFIED_PAYMENTS_SPREADSHEET_ID = "131gpNsWNYS19lWeUMopbl8ricouCA5poeVPyNGFkJ7U";
+const DEFAULT_MANUAL_PAYMENTS_SPREADSHEET_ID = "1Of4gca8DJ8xd7uWgce8NBO7NWaVLrvHYKvC2C8U_Ur8";
+
 /**
- * Append a verified manual payment row to the Manual Payments tab.
+ * Append a verified manual payment row to:
+ * 1. The Manual Payments spreadsheet ("Manual Payments" tab)
+ * 2. The All Verified Payments spreadsheet ("Verified Payments" tab)
  */
 export async function appendManualPaymentRowIfMissing(row: PaymentSheetRow): Promise<AppendResult> {
-  const config = getConfig();
-  const spreadsheetId = clean(env.GOOGLE_SHEETS_PAYMENTS_SPREADSHEET_ID) ?? config.spreadsheetId;
-  const tabName = clean(env.GOOGLE_SHEETS_MANUAL_PAYMENTS_TAB_NAME) ?? "Manual Payments";
-  return appendRowIfMissing(
-    spreadsheetId,
-    tabName,
+  const manualSpreadsheetId =
+    clean(env.GOOGLE_SHEETS_MANUAL_PAYMENTS_SPREADSHEET_ID) ?? DEFAULT_MANUAL_PAYMENTS_SPREADSHEET_ID;
+  const manualTabName = clean(env.GOOGLE_SHEETS_MANUAL_PAYMENTS_TAB_NAME) ?? "Manual Payments";
+
+  const manualResult = await appendRowIfMissing(
+    manualSpreadsheetId,
+    manualTabName,
     PAYMENT_SHEET_COLUMNS.length,
     row.purchaseId,
     toPaymentSheetValues(row),
     { purchaseId: row.purchaseId, kyId: row.kyId },
   );
+
+  const verifiedResult = await appendWebsitePaymentRowIfMissing(row);
+  return manualResult === "appended" || verifiedResult === "appended" ? "appended" : "duplicate";
 }
 
 /**
- * Append a verified website (KonfHub) payment row to the Website Payments tab.
+ * Append a verified payment row to the All Verified Payments spreadsheet ("Verified Payments" tab).
  */
 export async function appendWebsitePaymentRowIfMissing(row: PaymentSheetRow): Promise<AppendResult> {
-  const config = getConfig();
-  const spreadsheetId = clean(env.GOOGLE_SHEETS_PAYMENTS_SPREADSHEET_ID) ?? config.spreadsheetId;
-  const tabName = clean(env.GOOGLE_SHEETS_WEBSITE_PAYMENTS_TAB_NAME) ?? "Website Payments";
+  const spreadsheetId =
+    clean(env.GOOGLE_SHEETS_PAYMENTS_SPREADSHEET_ID) ?? DEFAULT_VERIFIED_PAYMENTS_SPREADSHEET_ID;
+  const tabName = clean(env.GOOGLE_SHEETS_WEBSITE_PAYMENTS_TAB_NAME) ?? "Verified Payments";
   return appendRowIfMissing(
     spreadsheetId,
     tabName,

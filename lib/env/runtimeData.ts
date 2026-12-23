@@ -170,9 +170,14 @@ function createRuntimeEnvironment(
       GOOGLE_SHEETS_PRIVATE_KEY: z.string().optional(),
       GOOGLE_SHEETS_SPREADSHEET_ID: z.string().optional(),
       GOOGLE_SHEETS_TAB_NAME: z.string().min(1).default("Users"),
-      GOOGLE_SHEETS_PAYMENTS_SPREADSHEET_ID: z.string().optional(),
+      GOOGLE_SHEETS_PAYMENTS_SPREADSHEET_ID: z
+        .string()
+        .default("131gpNsWNYS19lWeUMopbl8ricouCA5poeVPyNGFkJ7U"),
+      GOOGLE_SHEETS_MANUAL_PAYMENTS_SPREADSHEET_ID: z
+        .string()
+        .default("1Of4gca8DJ8xd7uWgce8NBO7NWaVLrvHYKvC2C8U_Ur8"),
       GOOGLE_SHEETS_MANUAL_PAYMENTS_TAB_NAME: z.string().min(1).default("Manual Payments"),
-      GOOGLE_SHEETS_WEBSITE_PAYMENTS_TAB_NAME: z.string().min(1).default("Website Payments"),
+      GOOGLE_SHEETS_WEBSITE_PAYMENTS_TAB_NAME: z.string().min(1).default("Verified Payments"),
       GOOGLE_SHEETS_ZONALS_TAB_NAME: z.string().min(1).default("Zonals Registrations"),
 
       // Runtime
