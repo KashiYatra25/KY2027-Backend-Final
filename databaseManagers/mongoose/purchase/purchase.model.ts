@@ -1,4 +1,5 @@
 import { connInstance } from "@lib/mongo/connection.js";
+import { ZONAL_PURCHASE_PASS_TYPE_REGEX } from "@constants/pass.constants.js";
 import { Schema, type HydratedDocument, type InferSchemaType } from "mongoose";
 
 // ═══════════════════════════════════════════════════════════════════
@@ -267,13 +268,13 @@ export const PurchaseModel = connInstance.getModel<PurchaseDoc>("Purchase", Purc
 // ═══════════════════════════════════════════════════════════════════
 // MAIN FEST vs ZONALS
 // The zonals KonfHub webhook also writes Purchase records (for the user's
-// purchase history). Their passType always starts with "Zonals "
-// (e.g. "Zonals RGIPT - Single Event"). Zonal passes must NOT grant main
+// purchase history). Their passType always starts with the
+// ZONAL_PURCHASE_PREFIX (see app/constants/pass.constants.ts). Zonal passes must NOT grant main
 // fest access (isPaidUser) and must NOT count towards main fest revenue,
 // so main-fest queries should be scoped with MAIN_FEST_PURCHASE_FILTER.
 // ═══════════════════════════════════════════════════════════════════
 
-export const ZONAL_PURCHASE_PASS_TYPE_REGEX = /^Zonals /;
+export { ZONAL_PURCHASE_PASS_TYPE_REGEX };
 
 export const MAIN_FEST_PURCHASE_FILTER = {
   passType: { $not: ZONAL_PURCHASE_PASS_TYPE_REGEX },

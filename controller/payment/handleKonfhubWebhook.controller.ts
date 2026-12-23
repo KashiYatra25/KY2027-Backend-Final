@@ -7,6 +7,7 @@ import { env } from "@lib/env/environment.js";
 import { logger } from "@logger/logger.js";
 import { invalidateProfileCache } from "@root/services/redis/entityCache.service.js";
 import { metrics } from "@services/metrics/index.js";
+import { MAIN_PASS_LABELS } from "@constants/pass.constants.js";
 
 /**
  * Normalize a ticket name for robust comparison:
@@ -24,7 +25,7 @@ type PassTier = "darbar" | "swarnim" | "yatri";
 
 const PASS_TIERS = {
   darbar: {
-    passType: "Darbar Pass",
+    passType: MAIN_PASS_LABELS.DARBAR,
     benefits: {
       festivalEntry: true,
       allDaysAccess: true,
@@ -41,7 +42,7 @@ const PASS_TIERS = {
     },
   },
   swarnim: {
-    passType: "Swarnim Pass",
+    passType: MAIN_PASS_LABELS.SWARNIM,
     benefits: {
       festivalEntry: true,
       allDaysAccess: true,
@@ -55,7 +56,7 @@ const PASS_TIERS = {
     },
   },
   yatri: {
-    passType: "Yatri Pass",
+    passType: MAIN_PASS_LABELS.YATRI,
     benefits: {
       festivalEntry: true,
       allDaysAccess: true,

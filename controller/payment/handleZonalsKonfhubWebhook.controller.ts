@@ -8,6 +8,7 @@ import { queueZonalRegistrationExport } from "@services/queue/sheetsQueue.servic
 import { env } from "@lib/env/environment.js";
 import { logger } from "@logger/logger.js";
 import { metrics } from "@services/metrics/index.js";
+import { zonalPurchasePassType, zonalPassDisplayName } from "@constants/pass.constants.js";
 
 // ═══════════════════════════════════════════════════════════════════
 // ZONALS KONFHUB WEBHOOK HANDLER
@@ -251,7 +252,7 @@ async function upsertZonalPurchase(
       $setOnInsert: {
         userId,
         source: "konfhub",
-        passType: `Zonals ${college.toUpperCase()} - ${passType === "MULTI_EVENT" ? "Multi Event" : "Single Event"}`,
+        passType: zonalPurchasePassType(college, passType),
         amountPaid: attendee.ticketPrice, // Rupees (ticket price), same unit as all UIs
         currency: attendee.currency,
         status: "VERIFIED",
@@ -417,7 +418,7 @@ async function handleRegistration(
     month: "short",
     year: "numeric",
   });
-  const passDisplayName = `Zonals ${college.toUpperCase()} - ${passType === "MULTI_EVENT" ? "Multi Event Pass" : "Single Event Pass"}`;
+  const passDisplayName = zonalPassDisplayName(college, passType);
 
   await queuePassesInvoiceEmail({
     userName,

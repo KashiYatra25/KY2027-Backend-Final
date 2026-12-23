@@ -6,6 +6,10 @@ import {
   ZonalUserCollegeModel,
   MAIN_FEST_PURCHASE_FILTER,
 } from "@root/databaseManagers/mongoose/index.js";
+import {
+  normalizeMainPassName,
+  zonalPurchasePassType,
+} from "@constants/pass.constants.js";
 import type { AdminRequestWithVerifiedCreds } from "@controller/admin/helper/types/jwt.types.js";
 
 // ═══════════════════════════════════════════════════════════════════
@@ -25,19 +29,6 @@ import type { AdminRequestWithVerifiedCreds } from "@controller/admin/helper/typ
 // ═══════════════════════════════════════════════════════════════════
 
 const EARNING_STATUSES = ["VERIFIED", "CHECKED_IN"] as const;
-
-const MAIN_PASS_LABELS: Record<string, string> = {
-  YATRI: "Yatri Pass",
-  DARBAR: "Darbar Pass",
-  SWARNIM: "Swarnim Pass",
-};
-
-/** "SWARNIM" / "Swarnim Pass" / "swarnim pass" -> "Swarnim Pass". */
-function normalizeMainPassName(passType: string | null | undefined): string {
-  if (!passType) return "Unknown";
-  const key = passType.trim().toUpperCase().replace(/\s+PASS$/, "");
-  return MAIN_PASS_LABELS[key] ?? passType.trim();
-}
 
 const getRevenueAnalytics = catchAsync(
   async (
@@ -220,9 +211,7 @@ const getRevenueAnalytics = catchAsync(
         count: v.count,
       })),
       ...zonalByPassAgg.map((p) => ({
-        passType: `Zonals ${String(p._id.college ?? "").toUpperCase()} - ${
-          p._id.passType === "MULTI_EVENT" ? "Multi Event" : "Single Event"
-        }`,
+        passType: zonalPurchasePassType(String(p._id.college ?? ""), p._id.passType),
         group: "zonals" as const,
         revenue: p.revenue,
         count: p.count,

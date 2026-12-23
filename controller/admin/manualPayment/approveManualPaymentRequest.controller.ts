@@ -15,6 +15,7 @@ import { env } from "@lib/env/environment.js";
 import { logger } from "@logger/logger.js";
 import type { AdminRequestWithVerifiedCreds } from "@controller/admin/helper/types/jwt.types.js";
 import { findManualPaymentRequestor } from "./requestorLookup.helper.js";
+import { MAIN_PASS_LABELS } from "@constants/pass.constants.js";
 import type {
   ApproveManualPaymentRequestSchemaType,
   ManualPaymentRequestIdParamRequestSchemaType,
@@ -30,9 +31,7 @@ import type {
 
 // Pass type display names
 const PASS_TYPE_NAMES: Record<string, string> = {
-  YATRI: "Yatri Pass",
-  DARBAR: "Darbar Pass",
-  SWARNIM: "Swarnim Pass",
+  ...MAIN_PASS_LABELS,
   ZONAL_SINGLE: "Zonal Single Event Pass",
   ZONAL_MULTI: "Zonal Multi Event Pass",
 };

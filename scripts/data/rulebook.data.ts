@@ -14,9 +14,8 @@
  */
 
 import type { ParticipationType } from "@prisma/client";
+import { MAX_TEAM_SIZE } from "@constants/pass.constants.js";
 
-/** Upper bound used when the rulebook says "no limit". Must match createTeam schema. */
-export const MAX_TEAM_SIZE = 50;
 
 export interface RulebookEventDetails {
   participationType?: ParticipationType;

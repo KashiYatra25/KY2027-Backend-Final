@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MAX_TEAM_SIZE } from "@constants/pass.constants.js";
 
 // Create team with members (no invites - direct add)
 export const createTeamRequestSchema = z.object({
@@ -12,8 +13,10 @@ export const createTeamRequestSchema = z.object({
   members: z
     .array(z.string().min(1, { message: "Invalid member ID" }))
     // 0 other members = solo "team" (rulebook allows 1-N for some events).
-    // Max 49 others = 50 including you (largest rulebook team is 40).
-    .max(49, { message: "Team can have at most 50 members including you" }),
+    // The creator is added automatically, so allow MAX_TEAM_SIZE - 1 others.
+    .max(MAX_TEAM_SIZE - 1, {
+      message: `Team can have at most ${MAX_TEAM_SIZE} members including you`,
+    }),
 });
 
 export type CreateTeamRequestSchemaType = z.infer<typeof createTeamRequestSchema>;
