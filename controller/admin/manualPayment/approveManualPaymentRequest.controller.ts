@@ -212,10 +212,18 @@ export const approveManualPaymentRequest = catchAsync(
             },
           });
 
+          // Update user's isPaidUser status (and read phone for Sheets export)
+          const updatedUser = await prisma.user.update({
+            where: { id: user.userId },
+            data: { isPaidUser: true },
+            select: { phone: true },
+          });
+
           queueManualPaymentExport({
             purchaseId: String(purchase._id),
             kyId: user.kyId,
             email: user.email,
+            phone: updatedUser.phone ?? "",
             passType: passName,
             amountPaid: purchase.amountPaid,
             source: "manual_other",
@@ -231,12 +239,6 @@ export const approveManualPaymentRequest = catchAsync(
               error: err instanceof Error ? err.message : String(err),
             });
           });
-
-          await prisma.user.update({
-            where: { id: user.userId },
-            data: { isPaidUser: true },
-          });
-
           // Invalidate cached profile so user sees updated isPaidUser status
           await invalidateProfileCache(user.userId);
           processedUsers.push(user.kyId);
